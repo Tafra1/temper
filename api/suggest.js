@@ -13,15 +13,10 @@
  *                         Sans cette variable, tout compte Spotify valide est accepté.
  */
 
-import {
-  clampContext, buildSystemPrompt, buildUserPrompt,
-  parseModelJson, sanitizeSuggestions, countSuggestions,
-} from '../lib/suggestCore.js';
+import { clampContext } from '../lib/suggestCore.js';
+import { askClaude, DEFAULT_MODEL } from '../lib/claudeClient.js';
 
 export const config = { maxDuration: 30 };
-
-const DEFAULT_MODEL = 'claude-sonnet-5-5';
-const ANTHROPIC_TIMEOUT_MS = 25000;
 
 // Mémoire de l'instance : évite de revérifier le même jeton Spotify à chaque appel.
 const tokenCache = new Map(); // jeton → { id, exp }
@@ -70,52 +65,11 @@ export default async function handler(req, res) {
 
   const ctx = clampContext(req.body);
   const model = process.env.SUGGEST_MODEL || DEFAULT_MODEL;
-  const started = Date.now();
+  const result = await askClaude(ctx, { apiKey, model });
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ANTHROPIC_TIMEOUT_MS);
-
-  try {
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 900,
-        system: buildSystemPrompt(),
-        messages: [{ role: 'user', content: buildUserPrompt(ctx) }],
-      }),
-    });
-
-    if (!response.ok) {
-      const detail = (await response.text()).slice(0, 300);
-      return res.status(502).json({ error: 'anthropic_error', status: response.status, detail });
-    }
-
-    const data = await response.json();
-    const text = (data?.content ?? [])
-      .filter(part => part?.type === 'text')
-      .map(part => part.text)
-      .join('');
-
-    const parsed = parseModelJson(text);
-    if (!parsed) return res.status(502).json({ error: 'model_output_unreadable' });
-
-    const suggestions = sanitizeSuggestions(parsed, ctx);
-    if (countSuggestions(suggestions) === 0) {
-      return res.status(502).json({ error: 'no_usable_suggestion' });
-    }
-
-    return res.status(200).json({ suggestions, model, ms: Date.now() - started });
-  } catch (e) {
-    const aborted = e?.name === 'AbortError';
-    return res.status(aborted ? 504 : 500).json({ error: aborted ? 'anthropic_timeout' : 'server_error' });
-  } finally {
-    clearTimeout(timer);
+  if (!result.ok) {
+    const { status, ok: _ok, ...body } = result;
+    return res.status(status).json(body);
   }
+  return res.status(200).json({ suggestions: result.suggestions, model: result.model, ms: result.ms });
 }

@@ -101,3 +101,30 @@ test('erreurs amont : 502 propre, jamais de plantage', async () => {
   res = mockRes(); await handler(req(), res);
   assert.equal(res.body.error, 'no_usable_suggestion');
 });
+
+test('api/health : scénario fixe, mise en cache, jamais la clé dans la réponse', async () => {
+  const { default: health } = await import('../api/health.js');
+  process.env.ANTHROPIC_API_KEY = 'secret-key';
+  let calls = installFetch();
+  let res = mockRes(); await health({ method: 'GET', query: { s: '2' } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.scenario.current.artist, 'Khaled');
+  assert.ok(!JSON.stringify(res.body).includes('secret-key'));
+  assert.equal(calls.filter(c => c.url.includes('anthropic')).length, 1);
+
+  calls = installFetch();
+  res = mockRes(); await health({ method: 'GET', query: { s: '2' } }, res);
+  assert.equal(res.body.cached, true);
+  assert.equal(calls.length, 0, 'second appel servi depuis le cache');
+
+  res = mockRes(); await health({ method: 'GET', query: { s: '99' } }, res);
+  assert.equal(res.statusCode, 400);
+  res = mockRes(); await health({ method: 'POST', query: {} }, res);
+  assert.equal(res.statusCode, 405);
+
+  installFetch({ anthropicStatus: 401 });
+  res = mockRes(); await health({ method: 'GET', query: { s: '3' } }, res);
+  assert.equal(res.body.ok, false);
+  assert.equal(res.body.upstream, 401);
+});
