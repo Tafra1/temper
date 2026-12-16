@@ -28,11 +28,16 @@ function hhmm(d = new Date()) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** Construit le corps de la requête à partir de la mémoire. Fonction pure, testable. */
-export function buildRequest({ current, intention, excludedArtists = [], now = hhmm() }) {
-  const all = getPlayed();
+/**
+ * Construit le corps de la requête à partir de la mémoire. Fonction pure, testable.
+ * @param current   le point de départ : le morceau en cours, ou le dernier choix humain de la liste
+ * @param upcoming  ce qui est déjà prévu avant ce point de départ (liste d'attente), dans l'ordre
+ * @param note      consigne de la régie (suivre un choix, revenir vers le plan de la soirée)
+ */
+export function buildRequest({ current, intention, excludedArtists = [], upcoming = [], note = null, now = hhmm() }) {
   const currentKey = current ? trackKey(current.title, current.artist) : null;
-  const before = all.filter(t => trackKey(t.title, t.artist) !== currentKey);
+  const path = [...getPlayed(), ...upcoming.map(({ title, artist }) => ({ title, artist }))];
+  const before = path.filter(t => trackKey(t.title, t.artist) !== currentKey);
   return {
     now,
     intention,
@@ -41,6 +46,7 @@ export function buildRequest({ current, intention, excludedArtists = [], now = h
     played: before,
     avoid: [...proposed.values()].slice(-80),
     excludedArtists: [...excludedArtists],
+    note,
   };
 }
 
@@ -60,12 +66,12 @@ function toTrack(candidate, slot) {
  * @returns {{confort: object[], decouverte: object[], surprise: object[]}}
  * @throws en cas d'échec : l'appelant bascule alors sur le catalogue de secours.
  */
-export async function fetchSuggestions({ token, current, intention, excludedArtists, signal }) {
+export async function fetchSuggestions({ token, current, intention, excludedArtists, upcoming, note, signal }) {
   const res = await fetch('/api/suggest', {
     method: 'POST',
     signal,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(buildRequest({ current, intention, excludedArtists })),
+    body: JSON.stringify(buildRequest({ current, intention, excludedArtists, upcoming, note })),
   });
   if (!res.ok) {
     let code = `http_${res.status}`;

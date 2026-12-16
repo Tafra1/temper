@@ -34,7 +34,7 @@ test('clampContext borne et nettoie une requête hostile ou mal formée', () => 
   assert.equal(ctx.played.length, 250);
   assert.equal(ctx.played.at(-1).title, 'T399');           // on garde les plus récents
   assert.deepEqual(ctx.excludedArtists, ['Tycho', '42']);
-  assert.equal(ctx.note.length, 240);
+  assert.equal(ctx.note.length, 300);
   assert.deepEqual(clampContext(undefined).recent, []);
 });
 

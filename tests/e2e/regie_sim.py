@@ -1,0 +1,243 @@
+"""Essai simulé de la régie : un faux Spotify et un faux cerveau, un vrai navigateur.
+
+Lance l'application construite (vite preview), remplace Spotify et /api/suggest par des
+simulateurs, et déroule une soirée miniature avec des morceaux de 16 secondes :
+  1. pilote automatique : une suite est proposée puis transmise à Spotify au dernier moment ;
+  2. un titre inventé par le cerveau est remplacé par son remplaçant ;
+  3. choix humains (carte, recherche, « juste après ») : ils passent avant la proposition ;
+  4. un invité lance autre chose : la proposition déjà transmise est sautée, la suite est recalculée.
+
+Usage : python3 tests/e2e/regie_sim.py   (après `npx vite build`)
+"""
+import json, re, subprocess, sys, time, unicodedata, urllib.parse
+from playwright.sync_api import sync_playwright
+
+PORT = 4173
+DUR = 16000          # durée d'un morceau simulé (ms)
+WINDOW = 8000        # fenêtre d'envoi à Spotify pour l'essai (ms)
+
+def slug(s):
+    s = unicodedata.normalize('NFD', s)
+    s = ''.join(c for c in s if unicodedata.category(c) != 'Mn').lower()
+    return re.sub(r'[^a-z0-9]+', '-', s).strip('-')
+
+class FakeSpotify:
+    def __init__(self):
+        self.registry = {}            # slug(titre) -> (titre, artiste)
+        self.queue = []               # uris en file
+        self.history = []             # [(titre, début, fin)]
+        self.adds = []                # uris ajoutés, dans l'ordre
+        self.skips = 0
+        self.context_n = 0
+        self.current = None
+        self.started = 0.0
+        self.play(('Billie Jean', 'Michael Jackson'))
+
+    def item(self, title, artist):
+        self.registry[slug(title)] = (title, artist)
+        tid = slug(title + ' ' + artist)
+        return {'id': tid, 'type': 'track', 'name': title, 'uri': f'spotify:track:{tid}',
+                'duration_ms': DUR, 'artists': [{'name': artist}], 'album': {'images': []}}
+
+    def play(self, pair):
+        now = time.time()
+        if self.current:
+            self.history.append((self.current[0], self.started, now))
+        self.current, self.started = pair, now
+
+    def by_uri(self, uri):
+        tid = uri.split(':')[-1]
+        for title, artist in self.registry.values():
+            if slug(title + ' ' + artist) == tid:
+                return (title, artist)
+        raise KeyError(uri)
+
+    def advance(self):
+        if self.queue:
+            self.play(self.by_uri(self.queue.pop(0)))
+        else:
+            self.context_n += 1
+            self.play((f'Contexte Spotify {self.context_n}', 'Radio'))
+
+    def state(self):
+        while (time.time() - self.started) * 1000 >= DUR:
+            self.advance()
+        return {'item': self.item(*self.current), 'is_playing': True,
+                'progress_ms': int((time.time() - self.started) * 1000)}
+
+    def search(self, q):
+        if 'invente' in slug(q):
+            return []
+        m = re.match(r'track:(.+) artist:(.+)', q)
+        if m:
+            return [self.item(m.group(1).strip(), m.group(2).strip())]
+        hits = [self.item(t, a) for s, (t, a) in list(self.registry.items()) if s and s in slug(q) or slug(q) in s]
+        return hits[:6]
+
+spot = FakeSpotify()
+spot.registry[slug('Aïcha')] = ('Aïcha', 'Khaled')
+suggest_calls = []
+
+def fake_suggest(body):
+    suggest_calls.append(body)
+    base = body['current']['title'] if body.get('current') else 'rien'
+    n = len(suggest_calls)
+    mk = lambda slot, i: {'title': f'{slot.capitalize()} {n}.{i} après {base}', 'artist': f'Artiste {slot} {n}.{i}', 'why': f'Raison {slot} {n}'}
+    out = {slot: [mk(slot, i) for i in (1, 2, 3)] for slot in ('confort', 'decouverte', 'surprise')}
+    out['confort'][0] = {'title': f'Titre INVENTE {n}', 'artist': 'Personne', 'why': 'ne doit jamais apparaître'}
+    return {'suggestions': out, 'model': 'simulateur', 'ms': 1}
+
+def handle(route, request):
+    url, method = request.url, request.method
+    path = urllib.parse.urlparse(url)
+    qs = urllib.parse.parse_qs(path.query)
+    ok = lambda data, status=200: route.fulfill(status=status, content_type='application/json', body=json.dumps(data))
+    if path.path.endswith('/api/suggest'):
+        return ok(fake_suggest(json.loads(request.post_data)))
+    if 'accounts.spotify.com' in url:
+        return ok({'access_token': 't', 'expires_in': 3600})
+    if path.path.endswith('/me/player/currently-playing'):
+        return ok(spot.state())
+    if path.path.endswith('/me/player/queue') and method == 'POST':
+        spot.state()
+        uri = qs['uri'][0]
+        spot.queue.append(uri); spot.adds.append(uri)
+        return route.fulfill(status=204, body='')
+    if path.path.endswith('/me/player/next') and method == 'POST':
+        spot.skips += 1
+        spot.advance()
+        return route.fulfill(status=204, body='')
+    if path.path.endswith('/v1/search'):
+        return ok({'tracks': {'items': spot.search(qs['q'][0])}})
+    return route.fulfill(status=404, body='{}')
+
+failures = []
+def check(cond, label):
+    print(('  ok   ' if cond else '  ÉCHEC ') + label)
+    if not cond: failures.append(label)
+
+def wait_for(pred, timeout=30, label=''):
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred(): return True
+        page.wait_for_timeout(300)
+    print(f'  (délai dépassé : {label})')
+    return False
+
+server = subprocess.Popen(['npx', 'vite', 'preview', '--port', str(PORT), '--strictPort'],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    time.sleep(2.5)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        ctx = browser.new_context(viewport={'width': 430, 'height': 1400})
+        ctx.add_init_script(f"""
+            localStorage.setItem('spotify_token', 't'); localStorage.setItem('spotify_refresh', 'r');
+            localStorage.setItem('spotify_expires', String(Date.now() + 3600e3));
+            localStorage.setItem('dq_send_window_ms', '{WINDOW}');
+        """)
+        page = ctx.new_page()
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
+        page.route('**/api/suggest', handle)
+        page.route('https://api.spotify.com/**', handle)
+        page.route('https://accounts.spotify.com/**', handle)
+        spot.play(('Billie Jean', 'Michael Jackson'))     # le chronomètre démarre avec la page
+        page.goto(f'http://localhost:{PORT}/')
+        text = lambda: page.inner_text('body')
+
+        T0 = time.time()
+        stamp = lambda: f'{time.time() - T0:5.1f}s'
+        queue_rows = lambda: page.eval_on_selector_all('[data-q]', 'els => els.map(e => [e.dataset.q, e.dataset.title])')
+        cards = lambda: page.eval_on_selector_all('[data-slot]', 'els => els.map(e => [e.dataset.slot, e.dataset.title])')
+        meta = lambda k: page.get_attribute('[data-now]', f'data-{k}')
+        ready_for = lambda title: meta('base') == title and meta('sugg') == 'ok'
+        def wait_new_track(timeout=24):
+            """Attend le début du prochain morceau, pour agir hors de la fenêtre d'envoi."""
+            start = spot.current[0]
+            wait_for(lambda: spot.state() and spot.current[0] != start, timeout, 'morceau suivant')
+            wait_for(lambda: meta('now') == spot.current[0], 6, 'affichage du morceau')
+            return spot.current[0]
+
+        print('1. Démarrage et pilote automatique')
+        check(wait_for(lambda: meta('now') == 'Billie Jean', 10, 'morceau en cours'), 'le morceau en cours est affiché')
+        check(wait_for(lambda: any(r[0] == 'auto' for r in queue_rows()), 12, 'proposition auto'), 'une suite est proposée automatiquement')
+        check('INVENTE' not in text(), 'le titre inventé par le cerveau n’apparaît nulle part')
+        check([c[0] for c in cards()] == ['confort', 'decouverte', 'surprise'] and text().count('Raison ') >= 3, 'trois cartes, dans l’ordre, avec leur raison')
+        check(len(spot.adds) == 0, 'rien n’est transmis à Spotify trop tôt')
+        check(wait_for(lambda: len(spot.adds) == 1, 14, 'envoi'), 'la suite est transmise à Spotify dans la fenêtre de fin de morceau')
+        first_sent = spot.by_uri(spot.adds[0])[0]
+        check(queue_rows()[0] == ['transmis', first_sent], 'la liste indique le morceau déjà transmis')
+        now = wait_new_track()
+        check(now == first_sent, f'Spotify enchaîne sur le morceau transmis ({first_sent})')
+        check(len(spot.adds) == 1, 'un seul morceau transmis par enchaînement')
+
+        print('2. Choix humains (en début de morceau)')
+        check(wait_for(lambda: ready_for(now), 12, 'nouvelles suggestions'), 'les suggestions suivent le nouveau morceau')
+        chosen = [c for c in cards() if c[0] == 'surprise'][0][1]
+        page.locator('[data-slot=surprise]').get_by_role('button', name='À la suite').click()
+        page.wait_for_timeout(300)
+        check(queue_rows() == [['human', chosen]], 'le choix humain chasse la proposition automatique')
+        check(wait_for(lambda: ready_for(chosen), 12, 'suite du choix'), 'les suggestions portent maintenant sur la suite de ce choix')
+        page.fill('input', 'aicha')
+        check(wait_for(lambda: 'Khaled' in text(), 8, 'recherche'), 'la recherche libre trouve un morceau')
+        page.get_by_role('button', name='Juste après').last.click()
+        page.wait_for_timeout(300)
+        page.fill('input', '')
+        check(queue_rows() == [['human', 'Aïcha'], ['human', chosen]], '« Juste après » place le morceau en tête de liste')
+        page.locator('[data-q] button[title="Descendre"]').first.click(); page.wait_for_timeout(200)
+        check([r[1] for r in queue_rows()] == [chosen, 'Aïcha'], 'les flèches réordonnent la liste')
+        page.locator('[data-q] button[title="Monter"]').last.click(); page.wait_for_timeout(200)
+        check([r[1] for r in queue_rows()] == ['Aïcha', chosen], 'et dans l’autre sens')
+        check(len(spot.adds) == 1, 'rien n’a été transmis pendant ces manipulations')
+        check(wait_new_track() == 'Aïcha', '« Aïcha » joue en premier')
+        check(wait_new_track() == chosen, 'puis le second choix humain')
+        check(any('suis sa direction' in (c.get('note') or '') for c in suggest_calls), 'après un choix humain, le cerveau reçoit « suis sa direction »')
+        last = [c for c in suggest_calls if c['current']['title'] == chosen][-1]
+        check([t['title'] for t in last['recent']][-1] == 'Aïcha', 'le cerveau connaît le chemin prévu avant ce choix')
+        check(any(t['title'] == 'Billie Jean' for t in last['played']), 'et l’historique de la soirée')
+
+        print('3. Un invité lance autre chose pendant qu’une proposition est déjà transmise')
+        check(wait_for(lambda: any(r[0] == 'auto' for r in queue_rows()), 14, 'auto après humains'), 'la liste vide se remplit de nouveau toute seule')
+        n_before = len(spot.adds)
+        check(wait_for(lambda: len(spot.adds) == n_before + 1, 16, 'envoi auto'), 'la proposition automatique est transmise')
+        stale = spot.by_uri(spot.adds[-1])[0]
+        spot.registry[slug('Ya Rayah')] = ('Ya Rayah', 'Rachid Taha')
+        spot.play(('Ya Rayah', 'Rachid Taha'))            # l’invité lance son morceau ; la file de Spotify garde le périmé
+        check(wait_for(lambda: ready_for('Ya Rayah'), 12, 'suite recalculée'), 'la suite est recalculée à partir du morceau de l’invité')
+        check(not any(r[1] == stale for r in queue_rows()), 'la proposition périmée disparaît de la liste')
+        n_before = len(spot.adds)
+        check(wait_for(lambda: len(spot.adds) == n_before + 1, 16, 'nouvelle suite transmise'), 'une nouvelle suite est transmise')
+        fresh = spot.by_uri(spot.adds[-1])[0]
+        check(fresh.endswith('après Ya Rayah'), f'elle part du morceau de l’invité ({fresh})')
+        check(wait_for(lambda: spot.state() and spot.current[0] == fresh, 22, 'saut du périmé'), 'le morceau périmé est sauté, la nouvelle suite joue')
+        played = [(t, round(end - start, 1)) for t, start, end in spot.history]
+        stale_time = dict(played).get(stale)
+        check(stale_time is not None and stale_time < 4, f'le périmé n’a joué que {stale_time} s')
+        check(spot.skips == 1, 'un seul saut demandé à Spotify')
+
+        print('4. Bouton « Passer » et pilote automatique coupé')
+        wait_for(lambda: ready_for(fresh) and any(r[0] == 'auto' for r in queue_rows()), 12, 'auto prêt')
+        planned = queue_rows()[0][1]
+        page.get_by_role('button', name='Passer').click()
+        check(wait_for(lambda: spot.current[0] == planned, 6, 'passer'), '« Passer » enchaîne tout de suite sur le morceau prévu')
+        page.get_by_role('button', name=re.compile('Pilote automatique')).click()
+        page.wait_for_timeout(2500)
+        check(not any(r[0] == 'auto' for r in queue_rows()), 'pilote coupé : plus de proposition automatique')
+
+        check(not any('Contexte Spotify' in t for t, _ in played) and 'Contexte' not in spot.current[0],
+              'Spotify n’a jamais joué un morceau de son propre choix')
+        check(len(set(spot.adds)) == len(spot.adds), 'aucun morceau transmis deux fois')
+        check(not errors, f'aucune erreur JavaScript ({errors[:2]})')
+        page.screenshot(path='/tmp/regie.png', full_page=True)
+        print('\nDéroulé simulé :')
+        for t, d in played: print(f'   {d:5.1f} s  {t}')
+        print('   en cours  ', spot.current[0])
+        print('Appels au cerveau :', len(suggest_calls), '| ajouts à la file Spotify :', len(spot.adds))
+        browser.close()
+finally:
+    server.terminate()
+
+print('\nRÉSULTAT :', 'TOUT PASSE' if not failures else f'{len(failures)} ÉCHEC(S)')
+sys.exit(1 if failures else 0)

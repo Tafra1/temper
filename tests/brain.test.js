@@ -46,3 +46,16 @@ test('fetchSuggestions : une erreur serveur remonte avec son code', async () => 
   await assert.rejects(() => fetchSuggestions({ token: 'x', current: null, intention: 'STABLE' }), /anthropic_error/);
   assert.deepEqual(visibleSuggestions(null), []);
 });
+
+test('buildRequest : la liste d’attente compte dans le chemin parcouru', () => {
+  resetMemory();
+  recordPlayed('Kiss', 'Prince');
+  recordPlayed('Billie Jean', 'Michael Jackson');
+  const r = buildRequest({
+    current: { title: 'Aïcha', artist: 'Khaled' },            // dernier choix humain de la liste
+    upcoming: [{ title: 'Didi', artist: 'Khaled' }, { title: 'Aïcha', artist: 'Khaled' }],
+    intention: 'STABLE', note: 'suis sa direction', now: '23:00',
+  });
+  assert.deepEqual(r.recent.map(t => t.title), ['Kiss', 'Billie Jean', 'Didi']);
+  assert.equal(r.note, 'suis sa direction');
+});
