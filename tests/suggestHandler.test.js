@@ -128,3 +128,33 @@ test('api/health : scénario fixe, mise en cache, jamais la clé dans la répons
   assert.equal(res.body.ok, false);
   assert.equal(res.body.upstream, 401);
 });
+
+test('askClaude : essaie la variante suivante après un refus 400 ou une réponse tronquée', async () => {
+  const { askClaude, requestVariants } = await import('../lib/claudeClient.js');
+  const { clampContext } = await import('../lib/suggestCore.js');
+  assert.deepEqual(requestVariants('claude-haiku-5-5')[0].thinking, { type: 'disabled' });
+  assert.deepEqual(requestVariants('claude-sonnet-5-5')[0].thinking, { type: 'between_tools' });
+
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    const sent = JSON.parse(init.body);
+    seen.push(sent);
+    if (seen.length === 1) return { ok: false, status: 400, text: async () => 'unknown parameter' };
+    if (seen.length === 2) return { ok: true, status: 200, json: async () => ({ stop_reason: 'max_tokens', content: [{ type: 'thinking' }, { type: 'text', text: '{"confort":[{"title":"Rock' }] }) };
+    return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 300 }, content: [{ type: 'text', text: goodAnswer }] }) };
+  };
+  const out = await askClaude(clampContext(body), { apiKey: 'k', model: 'claude-sonnet-5-5' });
+  assert.equal(out.ok, true);
+  assert.equal(out.variant, 'minimal');
+  assert.equal(seen.length, 3);
+  assert.ok(seen[0].output_config.format.schema, 'première tentative : schéma JSON');
+  assert.equal(seen[2].output_config, undefined);
+  assert.deepEqual(out.usage, { input: 900, output: 300 });
+
+  // clé invalide : on n'insiste pas
+  let n = 0;
+  globalThis.fetch = async () => { n++; return { ok: false, status: 401, text: async () => 'invalid x-api-key' }; };
+  const bad = await askClaude(clampContext(body), { apiKey: 'k' });
+  assert.equal(bad.upstream, 401);
+  assert.equal(n, 1);
+});

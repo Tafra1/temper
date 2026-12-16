@@ -50,9 +50,10 @@ export default async function handler(req, res) {
   const model = process.env.SUGGEST_MODEL || DEFAULT_MODEL;
   const result = await askClaude(clampContext(scenario), { apiKey, model });
 
-  const body = result.ok
-    ? { ok: true, version: '0.3', model: result.model, ms: result.ms, scenario, suggestions: result.suggestions }
-    : { ok: false, version: '0.3', model, error: result.error, upstream: result.upstream ?? null, detail: result.detail ?? null };
+  const { status: _status, ok, suggestions, ...rest } = result;
+  const body = ok
+    ? { ok: true, version: '0.3', ...rest, scenario, suggestions }
+    : { ok: false, version: '0.3', model, ...rest };
 
   if (result.ok) cache.set(id, { at: Date.now(), body });
   return res.status(200).json(body);
