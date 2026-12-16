@@ -23,3 +23,9 @@ dist-ssr
 *.sln
 *.sw?
 .env
+.vercel
+
+# Variables d environnement (ne jamais commiter)
+.env*
+!.env.example
+.enrich-v2-cache.json

@@ -2,26 +2,21 @@ import { db } from "./firebase.js";
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 
 export async function getOrCreateUser(spotifyId, displayName) {
-  console.log("getOrCreateUser appelé", spotifyId);
   const ref = doc(db, "users", spotifyId);
   const snap = await getDoc(ref);
   if (!snap.exists()) {
-    console.log("Création utilisateur...");
     await setDoc(ref, {
       spotify_id: spotifyId,
       display_name: displayName,
       created_at: serverTimestamp(),
       last_seen_at: serverTimestamp(),
     });
-    console.log("Utilisateur créé ✓");
   } else {
-    console.log("Utilisateur existant, mise à jour last_seen...");
     await updateDoc(ref, { last_seen_at: serverTimestamp() });
   }
   return spotifyId;
 }
 
-// ── Démarrer une session
 export async function startSession(userId) {
   const now = new Date();
   const hour = now.getHours();
@@ -49,7 +44,6 @@ export async function startSession(userId) {
   return sessionRef.id;
 }
 
-// ── Enregistrer une interaction
 export async function saveInteraction(userId, sessionId, track, action, positionInSession) {
   const ref = doc(db, "interactions", `${userId}_${Date.now()}`);
   await setDoc(ref, {
@@ -62,7 +56,7 @@ export async function saveInteraction(userId, sessionId, track, action, position
     track_genre: track.genre || null,
     track_bpm: track.bpm || null,
     track_key: track.key ?? null,
-    track_energy: track.energy || null,
+    track_energy: track.energie || null,
     action,
     timestamp: serverTimestamp(),
     position_in_session: positionInSession,
