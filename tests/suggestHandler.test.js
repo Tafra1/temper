@@ -11,7 +11,7 @@ function mockRes() {
 }
 
 const goodAnswer = JSON.stringify({
-  confort: [{ title: 'Rock with You', artist: 'Michael Jackson', why: 'Même époque, même groove' }],
+  confort: [{ title: "Let's Groove", artist: 'Earth, Wind & Fire', why: 'Même époque, même groove' }],
   decouverte: [{ title: 'Got to Be Real', artist: 'Cheryl Lynn' }],
   surprise: [{ title: 'Voyage voyage', artist: 'Desireless' }],
 });
@@ -76,7 +76,7 @@ test('cas nominal : appelle Claude avec le bon modèle et renvoie trois emplacem
   const calls = installFetch();
   const res = mockRes(); await handler(req(), res);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.suggestions.confort[0].title, 'Rock with You');
+  assert.equal(res.body.suggestions.confort[0].title, "Let's Groove");
   assert.equal(res.body.suggestions.surprise[0].artist, 'Desireless');
   const call = calls.find(c => c.url.includes('anthropic'));
   const sent = JSON.parse(call.init.body);

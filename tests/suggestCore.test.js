@@ -82,7 +82,8 @@ test('sanitizeSuggestions retire déjà joué, déjà proposé, exclu, doublons 
       { title: 'Toxic', artist: 'Britney Spears' },                                            // exclue
       { title: 'September', artist: 'Earth, Wind & Fire' },
       { title: 'Got to Be Real', artist: 'Cheryl Lynn' },
-      { title: 'Boogie Wonderland', artist: 'Earth, Wind & Fire' },                            // 4e : coupé
+      { title: 'Boogie Wonderland', artist: 'Earth, Wind & Fire' },
+      { title: 'Good Times', artist: 'Chic' },                                                 // 4e : coupé
     ],
     decouverte: [
       { title: 'Le Freak', artist: 'CHIC' },                                                   // déjà proposé
@@ -93,8 +94,8 @@ test('sanitizeSuggestions retire déjà joué, déjà proposé, exclu, doublons 
     surprise: 'pas un tableau',
   }, ctx);
 
-  assert.deepEqual(out.confort.map(t => t.title), ['Rock with You', 'September', 'Got to Be Real']);
-  assert.equal(out.confort[0].why, 'Même artiste, même groove');
+  // « Rock with You » tombe aussi : même artiste que le morceau en cours
+  assert.deepEqual(out.confort.map(t => t.title), ['September', 'Got to Be Real', 'Boogie Wonderland']);
   assert.deepEqual(out.decouverte.map(t => t.title), ['Cola']);
   assert.equal(out.decouverte[0].why.length, 140);
   assert.deepEqual(out.surprise, []);
