@@ -1,7 +1,7 @@
 /**
  * api/classify.js — Vercel serverless proxy pour Anthropic
  * Classifie un artiste/morceau inconnu dans un territoire Disquaire.
- * Modèle : claude-haiku-4-5-20251001 (rapide, peu coûteux)
+ * Modèle : claude-haiku-5-5 (rapide, peu coûteux)
  */
 
 const TERRITORIES = {
@@ -51,7 +51,7 @@ confidence entre 0 et 1. Si tu n'es pas sûr, mets confidence < 0.6.`;
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
+        model: 'claude-haiku-5-5',
         max_tokens: 64,
         messages: [{ role: 'user', content: prompt }],
       }),

@@ -8,6 +8,7 @@ import {
   chooseAutopilotSuggestion,
 } from "./engine.js";
 import { TERRITORY_NAMES } from "./data/tracks.js";
+import { recordPlayed, fetchSuggestions, visibleSuggestions } from "./brain.js";
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const CLIENT_ID    = import.meta.env.VITE_SPOTIFY_CLIENT_ID;
@@ -16,6 +17,8 @@ const SCOPES       = [
   "user-read-currently-playing",
   "user-read-playback-state",
   "user-modify-playback-state",
+  "playlist-read-private",
+  "playlist-read-collaborative",
 ].join(" ");
 
 // ── PKCE helpers ─────────────────────────────────────────────────────────────
@@ -71,7 +74,14 @@ async function refreshAccessToken() {
   if (d.access_token) {
     localStorage.setItem("spotify_token",   d.access_token);
     localStorage.setItem("spotify_expires", Date.now() + d.expires_in * 1000);
+    if (d.refresh_token) localStorage.setItem("spotify_refresh", d.refresh_token);
     return d.access_token;
+  }
+  if (d.error === "invalid_grant") {
+    // Autorisation Spotify expirée ou révoquée : on efface tout, l'écran de connexion réapparaît.
+    localStorage.removeItem("spotify_token");
+    localStorage.removeItem("spotify_refresh");
+    localStorage.removeItem("spotify_expires");
   }
   return null;
 }
@@ -94,38 +104,38 @@ function normalize(s) {
   return (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-async function spotifySearch(token, title, artist) {
+// Renvoie { item, failed }.
+//   item   : le morceau trouvé, ou null
+//   failed : true si la recherche elle-même a échoué (jeton expiré, quota, réseau).
+// Un échec de recherche ne signifie PAS que le morceau est absent de Spotify.
+async function spotifyLookup(token, title, artist) {
   const normArtist = normalize(artist);
+  let failed = false;
 
   const trySearch = async (q, limit = 5) => {
-    const r = await fetch(
-      `https://api.spotify.com/v1/search?q=${encodeURIComponent(q)}&type=track&limit=${limit}`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-    if (!r.ok) return null;
-    const d = await r.json();
-    return d?.tracks?.items ?? [];
+    try {
+      const r = await fetch(
+        `https://api.spotify.com/v1/search?q=${encodeURIComponent(q)}&type=track&limit=${limit}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!r.ok) { failed = true; return []; }
+      const d = await r.json();
+      return d?.tracks?.items ?? [];
+    } catch { failed = true; return []; }
   };
 
-  try {
-    let items = await trySearch(`track:${title} artist:${artist}`);
-    let match = (items || []).find(item =>
-      item.artists.some(a => {
-        const na = normalize(a.name);
-        return na === normArtist || na.includes(normArtist) || normArtist.includes(na);
-      })
-    );
-    if (match) return match;
+  const sameArtist = (item) => item.artists.some(a => {
+    const na = normalize(a.name);
+    return na && (na === normArtist || na.includes(normArtist) || normArtist.includes(na));
+  });
 
-    items = await trySearch(`${title} ${artist}`, 8);
-    match = (items || []).find(item =>
-      item.artists.some(a => {
-        const na = normalize(a.name);
-        return na === normArtist || na.includes(normArtist) || normArtist.includes(na);
-      })
-    );
-    return match ?? null;
-  } catch { return null; }
+  let match = (await trySearch(`track:${title} artist:${artist}`)).find(sameArtist);
+  if (!match) match = (await trySearch(`${title} ${artist}`, 8)).find(sameArtist);
+  return { item: match ?? null, failed: !match && failed };
+}
+
+async function spotifySearch(token, title, artist) {
+  return (await spotifyLookup(token, title, artist)).item;
 }
 
 // Retourne { ok, status, error } pour que l'UI puisse afficher le résultat
@@ -180,23 +190,29 @@ function TrackCard({ slot, track, token, onAdd, addedSlot, onUnavailable, onExcl
     let cancelled = false;
     setSearchState("loading");
     setSpotifyItem(null);
-    spotifySearch(token, track.title, track.artist).then(item => {
+    (async () => {
+      // Le jeton reçu en prop date de la connexion et expire au bout d'une heure :
+      // on redemande toujours un jeton valide avant de chercher.
+      const fresh = (await getToken()) ?? token;
+      const { item, failed } = await spotifyLookup(fresh, track.title, track.artist);
       if (cancelled) return;
       if (item) {
         setSpotifyItem(item);
         setSearchState("found");
+      } else if (failed) {
+        setSearchState("error");          // recherche en échec : on ne met rien en liste noire
       } else {
         setSearchState("notfound");
         onUnavailable?.(track.id);
       }
-    });
+    })();
     return () => { cancelled = true; };
   }, [track?.id, token]);
 
   if (!track) return null;
 
   const art        = spotifyItem?.album?.images?.[1]?.url ?? null;
-  const unavailable = searchState === "notfound";
+  const unavailable = searchState === "notfound" || searchState === "error";
 
   return (
     <div style={{
@@ -257,7 +273,12 @@ function TrackCard({ slot, track, token, onAdd, addedSlot, onUnavailable, onExcl
           }}>
             {track.artist}
           </div>
-          {track.bpm && (
+          {track.why && (
+            <div style={{ fontSize: 10, color: meta.color, opacity: 0.75, marginTop: 4, lineHeight: 1.35, fontFamily: "'Inter', sans-serif", fontStyle: "italic" }}>
+              {track.why}
+            </div>
+          )}
+          {!track.why && track.bpm && (
             <div style={{ fontSize: 9, color: "#555", marginTop: 3, fontFamily: "'Inter', sans-serif" }}>
               {track.bpm} bpm{track.key ? ` · ${track.key}` : ""}
             </div>
@@ -285,7 +306,7 @@ function TrackCard({ slot, track, token, onAdd, addedSlot, onUnavailable, onExcl
             opacity: searchState === "loading" ? 0.4 : 1,
           }}
         >
-          {done ? "✓ AJOUTÉ" : unavailable ? "✕ INDISPONIBLE" : "+ AJOUTER À LA FILE"}
+          {done ? "✓ AJOUTÉ" : searchState === "error" ? "⚠ RECHERCHE SPOTIFY EN ÉCHEC" : unavailable ? "✕ INDISPONIBLE" : "+ AJOUTER À LA FILE"}
         </button>
 
         {/* Pas ce soir */}
@@ -355,7 +376,7 @@ export default function Disquaire() {
   // ── Spotify unavailability cache (persisted) ──────────────────────────────
   const [unavailableIds, setUnavailableIds] = useState(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem("dq_unavailable") ?? "[]"));
+      return new Set(JSON.parse(localStorage.getItem("dq_unavailable_v2") ?? "[]"));
     } catch { return new Set(); }
   });
 
@@ -433,6 +454,7 @@ export default function Disquaire() {
 
       const spotArtist = d.item.artists?.map(a => a.name).join(", ") ?? "";
       setSpotifyItem({ ...d.item, spotArtist });
+      recordPlayed(d.item.name, spotArtist);
 
       const match = findTrack(d.item.name, spotArtist);
       let resolvedFallback = fallbackRef.current;
@@ -614,6 +636,54 @@ export default function Disquaire() {
     setAddedSlot(null);
   }, [currentTrack, intention, diceRoll, fallbackTerritoire, unavailableIds, excludeVersion, rampEnergy]);
 
+  // ── Cerveau (Claude) : suggestions à partir du morceau réellement en lecture ──
+  // Actif hors pilote automatique. En cas d'échec, les cartes du catalogue
+  // (calculées ci-dessus) restent affichées : c'est le mode secours.
+  const [brainResult,      setBrainResult]      = useState(null);
+  const [brainStatus,      setBrainStatus]      = useState("idle"); // idle | loading | ok | error
+  const [brainError,       setBrainError]       = useState(null);
+  const [brainUnavailable, setBrainUnavailable] = useState(() => new Set());
+
+  useEffect(() => {
+    if (!token || !spotifyItem || autopilot) {
+      setBrainStatus("idle");
+      setBrainResult(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setBrainStatus("loading");
+    // Petit délai : absorbe les changements d'intention en rafale.
+    const timer = setTimeout(async () => {
+      try {
+        const t = await getToken();
+        if (!t) throw new Error("spotify_token_required");
+        const result = await fetchSuggestions({
+          token: t,
+          current: { title: spotifyItem.name, artist: spotifyItem.spotArtist },
+          intention,
+          excludedArtists: [...excludedArtists],
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+        setBrainResult(result);
+        setBrainStatus("ok");
+        setBrainError(null);
+        setAddedSlot(null);
+      } catch (e) {
+        if (cancelled || e?.name === "AbortError") return;
+        setBrainResult(null);
+        setBrainStatus("error");
+        setBrainError(e?.message ?? "erreur");
+      }
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
+  }, [token, spotifyItem?.id, intention, diceRoll, excludeVersion, autopilot]);
+
+  const brainVisible = brainStatus === "ok" ? visibleSuggestions(brainResult, brainUnavailable) : [];
+  const brainActive  = brainVisible.length > 0;
+  const shown        = brainActive ? brainVisible : suggestions;
+
   // ── Sync refs ────────────────────────────────────────────────────────────
   useEffect(() => { autopilotActiveRef.current  = autopilot; },          [autopilot]);
   useEffect(() => { intentionRef.current        = intention; },          [intention]);
@@ -624,10 +694,15 @@ export default function Disquaire() {
 
   // ── Mark track unavailable ───────────────────────────────────────────────
   const handleUnavailable = (trackId) => {
+    if (typeof trackId === "string" && trackId.startsWith("b:")) {
+      // Candidat du cerveau introuvable sur Spotify : le remplaçant du même emplacement prend sa place.
+      setBrainUnavailable(prev => prev.has(trackId) ? prev : new Set([...prev, trackId]));
+      return;
+    }
     setUnavailableIds(prev => {
       if (prev.has(trackId)) return prev;
       const next = new Set([...prev, trackId]);
-      try { localStorage.setItem("dq_unavailable", JSON.stringify([...next])); } catch (_) {}
+      try { localStorage.setItem("dq_unavailable_v2", JSON.stringify([...next])); } catch (_) {}
       return next;
     });
   };
@@ -1002,8 +1077,18 @@ export default function Disquaire() {
             </div>
           ) : (
             <div className="fadeUp" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {suggestions.length > 0
-                ? suggestions.map(({ slot, track }) => (
+              {/* État du cerveau */}
+              {!autopilot && (
+                <div style={{ fontSize: 9, letterSpacing: "0.1em", textAlign: "center", color: brainStatus === "error" ? "#e05050" : C.textDim, minHeight: 12 }}>
+                  {brainStatus === "loading" && <span><span style={{ display: "inline-block", animation: "spin 1s linear infinite" }}>◌</span> Disquaire cherche la suite…</span>}
+                  {brainStatus === "ok" && brainActive && "Suite proposée à partir du morceau en cours"}
+                  {brainStatus === "error" && `Mode secours : catalogue local (${brainError})`}
+                </div>
+              )}
+              {brainStatus === "loading" && !autopilot
+                ? null
+                : shown.length > 0
+                ? shown.map(({ slot, track }) => (
                     <TrackCard
                       key={slot}
                       slot={slot}
@@ -1022,7 +1107,7 @@ export default function Disquaire() {
                     </div>
                     <button
                       onClick={() => {
-                        localStorage.removeItem("dq_unavailable");
+                        localStorage.removeItem("dq_unavailable_v2");
                         setUnavailableIds(new Set());
                       }}
                       style={{
@@ -1043,7 +1128,7 @@ export default function Disquaire() {
                 )
               }
 
-              {suggestions.length > 0 && (
+              {shown.length > 0 && !(brainStatus === "loading" && !autopilot) && (
                 <button
                   onClick={() => setDiceRoll(d => d + 1)}
                   style={{
@@ -1068,7 +1153,7 @@ export default function Disquaire() {
 
           {/* ── Footer ── */}
           <div style={{ marginTop: 36, textAlign: "center", fontSize: 9, color: "#2a2420", letterSpacing: "0.15em" }}>
-            DISQUAIRE · v0.2
+            DISQUAIRE · v0.3
           </div>
         </>)}
       </div>
