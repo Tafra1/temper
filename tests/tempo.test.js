@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { targetWindow, inWindow, distance, parseTempo, rankByTempo } from '../lib/tempo.js';
+import { targetWindow, inWindow, distance, parseTempo, rankByTempo, feltTempo } from '../lib/tempo.js';
 import { cleanTitle, firstArtist, pickResult, lookupBpm } from '../lib/bpmLookup.js';
 import { suggest } from '../lib/pipeline.js';
-import { clampContext, buildUserPrompt } from '../lib/suggestCore.js';
+import { clampContext, buildUserPrompt, sanitizeSuggestions } from '../lib/suggestCore.js';
 
 test('fourchettes de tempo par intention', () => {
   assert.deepEqual(targetWindow('MONTER', 80), { min: 83, max: 90 });
@@ -64,9 +64,9 @@ test('lookupBpm : sans clé pas d’appel ; une panne ne casse rien', async () =
   let calls = 0;
   globalThis.fetch = async () => { calls += 1; throw new Error('réseau'); };
   assert.equal(await lookupBpm('Titre unique 1', 'Artiste', ''), null);
-  assert.equal(calls, 0);
+  assert.equal(calls, 1);                               // sans clé GetSongBPM, seul Deezer est interrogé
   assert.equal(await lookupBpm('Titre unique 2', 'Artiste', 'cle'), null);
-  assert.equal(calls, 1);
+  assert.equal(calls, 3);                               // puis GetSongBPM et Deezer, tous deux en panne
 });
 
 test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candidats classés', async () => {
@@ -81,6 +81,7 @@ test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candid
       const bpm = tempos[title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()];
       return { ok: true, json: async () => ({ search: bpm ? [{ title, artist: { name: artist }, tempo: String(bpm), key_of: 'Am' }] : { error: 'no result' } }) };
     }
+    if (u.includes('api.deezer.com')) return { ok: true, json: async () => ({ data: [] }) };
     if (u.includes('api.anthropic.com')) {
       prompt = JSON.parse(init.body).messages[0].content;
       return { ok: true, status: 200, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({
@@ -98,9 +99,10 @@ test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candid
   const ctx = clampContext({ now: '23:30', intention: 'MONTER', current: { title: 'Billie Jean', artist: 'Michael Jackson' } });
   const out = await suggest(ctx, { ANTHROPIC_API_KEY: 'k', GETSONGBPM_KEY: 'g' });
   assert.equal(out.ok, true);
-  assert.deepEqual(out.tempo, { current: 116, key: 'Am', window: { min: 119, max: 126 } });
+  assert.deepEqual(out.tempo, { current: 116, key: 'Am', source: 'GetSongBPM', window: { min: 119, max: 126 } });
   assert.match(prompt, /Tempo mesuré du point de départ : 116 BPM/);
-  assert.match(prompt, /de 119 à 126 BPM/);
+  assert.match(prompt, /un peu plus rapides/);
+  assert.doesNotMatch(prompt, /119|126/);               // la fourchette exacte n'est pas dictée au cerveau
   assert.deepEqual(out.suggestions.confort.map(c => [c.title, c.bpm, c.bpmSource, c.onTarget]), [
     ["Let's Groove", 125, 'mesure', true], ['Uptown Funk', 115, 'mesure', false], ['Kiss', 111, 'mesure', false],
   ]);
@@ -108,14 +110,50 @@ test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candid
   assert.equal(out.suggestions.surprise[0].onTarget, null);          // la surprise n'est pas contrainte par le tempo
   assert.equal(out.suggestions.surprise[0].bpm, 116);
 
-  // Sans clé GetSongBPM : pas de fourchette, le cerveau décide comme avant.
-  const plain = await suggest(ctx, { ANTHROPIC_API_KEY: 'k' });
+  // Point de départ inconnu des deux services : pas de fourchette, l'ordre du cerveau est conservé.
+  const unknown = clampContext({ intention: 'MONTER', current: { title: 'Morceau jamais mesuré', artist: 'Inconnu' } });
+  const plain = await suggest(unknown, { ANTHROPIC_API_KEY: 'k', GETSONGBPM_KEY: 'g' });
+  assert.equal(plain.tempo.current, null);
+  assert.equal(plain.tempo.window, null);
+  assert.equal(plain.suggestions.confort[0].title, 'Kiss');
+  assert.equal(plain.suggestions.confort[0].onTarget, null);
+  assert.equal(out.suggestions.confort.find(c => c.title === 'Kiss').estimate, 122);   // l'estimation reste visible à côté de la mesure
+});
   assert.equal(plain.tempo.window, null);
   assert.equal(plain.suggestions.confort[0].title, 'Kiss');
   assert.equal(plain.suggestions.confort[0].bpmSource, 'estimation');
+  assert.equal(out.suggestions.confort.find(c => c.title === 'Kiss').estimate, 122);   // l'estimation reste visible à côté de la mesure
 });
 
 test('le prompt ne parle de tempo que s’il est connu', () => {
   const ctx = clampContext({ intention: 'MONTER', current: { title: 'X', artist: 'Y' } });
   assert.doesNotMatch(buildUserPrompt(ctx), /Tempo mesuré/);
+});
+
+test('tempo ressenti : les doubles comptes sont ramenés à la moitié', () => {
+  assert.equal(feltTempo(170), 85);
+  assert.equal(feltTempo(159), 159);
+  assert.equal(feltTempo(55), 110);
+  assert.equal(feltTempo(116), 116);
+  assert.equal(feltTempo(null), null);
+});
+
+test('deuxième source : Deezer prend le relais quand GetSongBPM ne connaît pas le titre', async () => {
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.getsong.co')) return { ok: true, json: async () => ({ search: { error: 'no result' } }) };
+    if (u.includes('api.deezer.com/search')) return { ok: true, json: async () => ({ data: [{ id: 1, artist: { name: 'Autre' } }, { id: 42, artist: { name: 'Cheb Khaled' } }] }) };
+    if (u.endsWith('/track/42')) return { ok: true, json: async () => ({ id: 42, bpm: 170.2 }) };
+    throw new Error('appel inattendu ' + u);
+  };
+  assert.deepEqual(await lookupBpm('Aïcha (Version mixte)', 'Khaled', 'cle'), { bpm: 85, key: null, source: 'Deezer', raw: 170 });
+});
+
+test('artiste exclu reconnu malgré une variante de nom', () => {
+  const ctx = clampContext({ current: { title: 'Aïcha', artist: 'Khaled' } });
+  const out = sanitizeSuggestions({ confort: [
+    { title: 'Didi', artist: 'Cheb Khaled' }, { title: 'Abdel Kader', artist: 'Khaled, Rachid Taha, Faudel' },
+    { title: 'Ya Rayah', artist: 'Rachid Taha' }, { title: 'Tellement N\'brick', artist: 'Faudel' },
+  ] }, ctx);
+  assert.deepEqual(out.confort.map(t => t.artist), ['Rachid Taha', 'Faudel']);
 });

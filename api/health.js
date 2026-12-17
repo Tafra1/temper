@@ -12,6 +12,7 @@
 import { clampContext } from '../lib/suggestCore.js';
 import { DEFAULT_MODEL } from '../lib/claudeClient.js';
 import { suggest } from '../lib/pipeline.js';
+import { getsongBpm, deezerBpm } from '../lib/bpmLookup.js';
 
 export const config = { maxDuration: 30 };
 
@@ -30,11 +31,32 @@ const SCENARIOS = {
        recent: [{ title: 'Sodade', artist: 'Cesária Évora' }] },
 };
 
+const PROBE = [
+  ['Billie Jean', 'Michael Jackson'], ['One More Time', 'Daft Punk'], ['Losing It', 'FISHER'],
+  ['Aïcha', 'Khaled'], ['Didi', 'Khaled'], ['Ya Rayah', 'Rachid Taha'], ['Alf Leila Wa Leila', 'Umm Kulthum'],
+  ['Chan Chan', 'Buena Vista Social Club'], ['La Vida Es Un Carnaval', 'Celia Cruz'], ['Danza Kuduro', 'Don Omar'],
+  ['Désenchantée', 'Mylène Farmer'], ["L'aventurier", 'Indochine'], ['Hips Don\'t Lie', 'Shakira'], ['Time (You and I)', 'Khruangbin'],
+];
+
 const TTL_MS = 10 * 60 * 1000;
 const cache = new Map(); // scénario → { at, body }
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
+
+  // GET /api/health?tempo=1 : compare les deux sources de tempo sur une liste fixe de titres.
+  if (req.query?.tempo) {
+    const hit = cache.get('tempo');
+    if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
+    const rows = await Promise.all(PROBE.map(async ([title, artist]) => {
+      const [a, b] = await Promise.all([getsongBpm(title, artist, process.env.GETSONGBPM_KEY), deezerBpm(title, artist)]);
+      const show = r => (r === undefined ? 'panne' : r ? r.bpm : null);
+      return { title, artist, getsongbpm: show(a), deezer: show(b) };
+    }));
+    const body = { ok: true, version: '0.6', probe: rows };
+    cache.set('tempo', { at: Date.now(), body });
+    return res.status(200).json(body);
+  }
 
   const id = Number(req.query?.s ?? 1);
   const scenario = SCENARIOS[id];
