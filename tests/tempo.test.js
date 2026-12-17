@@ -119,11 +119,6 @@ test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candid
   assert.equal(plain.suggestions.confort[0].onTarget, null);
   assert.equal(out.suggestions.confort.find(c => c.title === 'Kiss').estimate, 122);   // l'estimation reste visible à côté de la mesure
 });
-  assert.equal(plain.tempo.window, null);
-  assert.equal(plain.suggestions.confort[0].title, 'Kiss');
-  assert.equal(plain.suggestions.confort[0].bpmSource, 'estimation');
-  assert.equal(out.suggestions.confort.find(c => c.title === 'Kiss').estimate, 122);   // l'estimation reste visible à côté de la mesure
-});
 
 test('le prompt ne parle de tempo que s’il est connu', () => {
   const ctx = clampContext({ intention: 'MONTER', current: { title: 'X', artist: 'Y' } });
@@ -156,4 +151,33 @@ test('artiste exclu reconnu malgré une variante de nom', () => {
     { title: 'Ya Rayah', artist: 'Rachid Taha' }, { title: 'Tellement N\'brick', artist: 'Faudel' },
   ] }, ctx);
   assert.deepEqual(out.confort.map(t => t.artist), ['Rachid Taha', 'Faudel']);
+});
+
+test('tempo suspect : Deezer corrige GetSongBPM, sinon on ramène au tempo ressenti', async () => {
+  const getsong = { 'danza kuduro': 176, 'chan chan': 166, 'la vida': 103 };
+  const deezer = { 'danza kuduro': 130 };
+  let deezerCalls = 0;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    const find = (table, text) => Object.entries(table).find(([k]) => text.toLowerCase().includes(k))?.[1];
+    if (u.includes('api.getsong.co')) {
+      const lookup = new URL(u).searchParams.get('lookup');
+      const bpm = find(getsong, lookup);
+      const title = lookup.match(/^song:(.+) artist:/)[1], artist = lookup.match(/artist:(.+)$/)[1];
+      return { ok: true, json: async () => ({ search: bpm ? [{ title, artist: { name: artist }, tempo: String(bpm), key_of: 'Am' }] : { error: 'no result' } }) };
+    }
+    if (u.includes('api.deezer.com/search')) {
+      deezerCalls += 1;
+      const q = new URL(u).searchParams.get('q');
+      const bpm = find(deezer, q);
+      return { ok: true, json: async () => ({ data: bpm ? [{ id: bpm, artist: { name: q.match(/artist:"(.+?)"/)[1] } }] : [] }) };
+    }
+    if (u.includes('api.deezer.com/track/')) return { ok: true, json: async () => ({ bpm: Number(u.split('/').pop()) }) };
+    throw new Error('appel inattendu ' + u);
+  };
+  assert.deepEqual(await lookupBpm('Danza Kuduro', 'Don Omar', 'k'), { bpm: 130, key: 'Am', source: 'Deezer', raw: 130 });
+  assert.deepEqual(await lookupBpm('Chan Chan', 'Buena Vista Social Club', 'k'), { bpm: 83, key: 'Am', source: 'GetSongBPM', raw: 166 });
+  assert.equal(deezerCalls, 2);
+  assert.deepEqual(await lookupBpm('La Vida Es Un Carnaval', 'Celia Cruz', 'k'), { bpm: 103, key: 'Am', source: 'GetSongBPM', raw: 103 });
+  assert.equal(deezerCalls, 2, 'tempo plausible : Deezer n’est pas sollicité');
 });
