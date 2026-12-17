@@ -17,18 +17,16 @@ import {
   onTrackStarted, humanTail, autoItem, hasValidPending, needsAutoFill,
 } from '../lib/queueCore.js';
 import { buildNote, phaseAt } from '../lib/arc.js';
+import { C } from './theme.js';
+import { Btn, Cover, TrackLine, Section } from './ui.jsx';
+import Carnet from './Carnet.jsx';
 
-const VERSION = '0.4';
+const VERSION = '0.5';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
 const STORAGE_KEY = 'dq_queue_v1';
 
-const C = {
-  bg: '#0e0c0b', surface: '#141210', surface2: '#1a1612', border: '#2a2420',
-  text: '#f5ede0', dim: '#8a7a6a', accent: '#c87a30', accentDim: '#6b3d10',
-  red: '#e05050', green: '#6fae6f',
-};
 const SLOT_META = {
   confort:    { label: 'Confort',    color: '#c87a30' },
   decouverte: { label: 'Découverte', color: '#7aa6c8' },
@@ -47,54 +45,6 @@ function loadQueue() {
 }
 function saveQueue(q) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ items: q.items, streak: q.streak })); } catch { /* stockage plein ou indisponible */ }
-}
-
-// ── Petits composants ───────────────────────────────────────────────────────
-
-function Btn({ children, onClick, disabled, tone = 'plain', title, style }) {
-  const tones = {
-    plain:  { background: C.surface2, color: C.text, border: `1px solid ${C.border}` },
-    accent: { background: C.accent, color: '#1a0f05', border: `1px solid ${C.accent}` },
-    ghost:  { background: 'transparent', color: C.dim, border: `1px solid ${C.border}` },
-    on:     { background: C.accentDim, color: C.text, border: `1px solid ${C.accent}` },
-  };
-  return (
-    <button
-      onClick={onClick} disabled={disabled} title={title}
-      style={{
-        ...tones[tone], borderRadius: 8, padding: '9px 12px', fontSize: 13, fontFamily: 'inherit',
-        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.4 : 1, ...style,
-      }}
-    >{children}</button>
-  );
-}
-
-function Cover({ src, size = 44 }) {
-  return src
-    ? <img src={src} alt="" width={size} height={size} style={{ borderRadius: 6, flexShrink: 0, objectFit: 'cover' }} />
-    : <div style={{ width: size, height: size, borderRadius: 6, background: C.surface2, flexShrink: 0 }} />;
-}
-
-function TrackLine({ track, sub }) {
-  return (
-    <div style={{ minWidth: 0, flex: 1 }}>
-      <div style={{ fontSize: 14, color: C.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.title}</div>
-      <div style={{ fontSize: 12, color: C.dim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.artist}</div>
-      {sub && <div style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>{sub}</div>}
-    </div>
-  );
-}
-
-function Section({ title, right, children }) {
-  return (
-    <section style={{ marginTop: 22 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 11, letterSpacing: '0.14em', textTransform: 'uppercase', color: C.dim, fontWeight: 500 }}>{title}</h2>
-        {right}
-      </div>
-      {children}
-    </section>
-  );
 }
 
 // ── Régie ───────────────────────────────────────────────────────────────────
@@ -463,6 +413,9 @@ export default function Regie() {
           </div>
         ))}
       </Section>
+
+      {/* Carnet */}
+      <Carnet onAdd={add} playedKeys={new Set(getPlayed().map(t => trackKey(t.title, t.artist)))} say={say} />
 
       {/* Recherche */}
       <Section title="Chercher un morceau">

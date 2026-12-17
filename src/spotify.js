@@ -211,3 +211,51 @@ export async function lookupTrack(token, title, artist) {
   if (!result.failed) lookupCache.set(cacheKey, result);   // un échec réseau ne se met pas en cache
   return result;
 }
+
+// ── Playlists (pour le carnet de la soirée) ─────────────────────────────────
+
+async function getJson(token, url) {
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) throw new Error(await errorMessage(r));
+  return r.json();
+}
+
+/** Toutes les playlists du compte : [{ id, name, total, owner }]. Lève une erreur si Spotify refuse. */
+export async function listMyPlaylists(token) {
+  const out = [];
+  let url = 'https://api.spotify.com/v1/me/playlists?limit=50';
+  for (let page = 0; url && page < 20; page += 1) {
+    const d = await getJson(token, url);
+    for (const p of d.items ?? []) {
+      if (!p?.id) continue;
+      out.push({
+        id: p.id,
+        name: p.name ?? '(sans nom)',
+        total: p.items?.total ?? p.tracks?.total ?? null,   // « tracks » est l'ancien nom du champ
+        owner: p.owner?.display_name ?? p.owner?.id ?? '',
+      });
+    }
+    url = d.next;
+  }
+  return out;
+}
+
+/** Tous les morceaux d'une playlist, dans l'ordre. Ignore les fichiers locaux et les podcasts. */
+export async function getPlaylistTracks(token, playlistId) {
+  const out = [];
+  const seen = new Set();
+  let url = `https://api.spotify.com/v1/playlists/${encodeURIComponent(playlistId)}/items?limit=100`;
+  for (let page = 0; url && page < 30; page += 1) {
+    const d = await getJson(token, url);
+    for (const entry of d.items ?? []) {
+      const t = entry?.item ?? entry?.track;                // « track » est l'ancien nom du champ
+      if (!t || entry.is_local || t.type !== 'track' || !t.id || !t.uri) continue;
+      const track = toTrack(t);
+      if (seen.has(track.key)) continue;
+      seen.add(track.key);
+      out.push(track);
+    }
+    url = d.next;
+  }
+  return out;
+}

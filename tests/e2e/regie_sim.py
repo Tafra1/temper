@@ -74,6 +74,16 @@ class FakeSpotify:
         hits = [self.item(t, a) for s, (t, a) in list(self.registry.items()) if s and s in slug(q) or slug(q) in s]
         return hits[:6]
 
+PLAYLISTS = {
+    'pl1': ('No Spain', [('Chan Chan', 'Buena Vista Social Club'), ('Candela', 'Buena Vista Social Club'), ('Guantanamera', 'Celia Cruz')]),
+    'pl2': ('Le lycée', [('Around the World', 'Daft Punk'), ('Hey Ya!', 'OutKast'), ('Seven Nation Army', 'The White Stripes')]),
+    'pl3': ('Sidi Réveillon', [(f'Réveillon {i}', f'Groupe {i}') for i in range(1, 131)]),      # plus d'une page
+    'pl4': ('Birthday éléphant blanc', [('Happy', 'Pharrell Williams'), ('Around the World', 'Daft Punk')]),
+    'pl5': ('Congiura di Tangeri', [('Ya Rayah', 'Rachid Taha')]),
+    'pl6': ('Sport', [('Eye of the Tiger', 'Survivor')]),
+    'pl7': ('Podcasts du matin', []),
+}
+
 spot = FakeSpotify()
 spot.registry[slug('Aïcha')] = ('Aïcha', 'Khaled')
 suggest_calls = []
@@ -107,6 +117,23 @@ def handle(route, request):
         spot.skips += 1
         spot.advance()
         return route.fulfill(status=204, body='')
+    if path.path.endswith('/v1/me/playlists'):
+        return ok({'next': None, 'items': [
+            {'id': pid, 'name': name, 'owner': {'display_name': 'Younes'},
+             ('tracks' if pid == 'pl6' else 'items'): {'total': len(tracks)}}       # ancien et nouveau nom du champ
+            for pid, (name, tracks) in PLAYLISTS.items()]})
+    m = re.match(r'.*/v1/playlists/(\w+)/items$', path.path)
+    if m:
+        name, tracks = PLAYLISTS[m.group(1)]
+        offset, limit = int(qs.get('offset', ['0'])[0]), int(qs.get('limit', ['100'])[0])
+        field = 'track' if m.group(1) == 'pl2' else 'item'                          # ancien et nouveau nom du champ
+        entries = [{'is_local': False, field: spot.item(t, a)} for t, a in tracks[offset:offset + limit]]
+        if offset == 0:
+            entries.insert(0, {'is_local': True, field: {'type': 'track', 'name': 'Fichier local', 'id': None, 'uri': 'spotify:local:x', 'artists': []}})
+            entries.insert(0, {'is_local': False, field: {'type': 'episode', 'name': 'Un podcast', 'id': 'ep1', 'uri': 'spotify:episode:ep1'}})
+            entries.insert(0, {'is_local': False, field: None})
+        nxt = f'https://api.spotify.com/v1/playlists/{m.group(1)}/items?offset={offset + limit}&limit={limit}' if offset + limit < len(tracks) else None
+        return ok({'next': nxt, 'total': len(tracks), 'items': entries})
     if path.path.endswith('/v1/search'):
         return ok({'tracks': {'items': spot.search(qs['q'][0])}})
     return route.fulfill(status=404, body='{}')
@@ -160,6 +187,27 @@ try:
             wait_for(lambda: meta('now') == spot.current[0], 6, 'affichage du morceau')
             return spot.current[0]
 
+        print('0. Carnet : lecture des playlists sur Spotify')
+        wait_for(lambda: meta('now') == 'Billie Jean', 10, 'morceau en cours')
+        page.get_by_role('button', name='Choisir mes playlists').click()
+        check(wait_for(lambda: '7 playlists trouvées' in text(), 8, 'liste des playlists'), 'la liste de mes playlists s’affiche')
+        checked = page.eval_on_selector_all('[data-carnet=picker] input:checked', 'els => els.map(e => e.parentElement.innerText.split("\\n")[0])')
+        check(sorted(checked) == sorted(['No Spain', 'Le lycée', 'Sidi Réveillon', 'Birthday éléphant blanc', 'Congiura di Tangeri']),
+              f'les cinq playlists de la soirée sont cochées d’office ({len(checked)})')
+        page.get_by_role('button', name=re.compile('Charger 5 playlists')).click()
+        check(wait_for(lambda: 'CARNET DE LA SOIRÉE · 139 MORCEAUX' in text().upper(), 12, 'carnet chargé'),
+              'le carnet est chargé : 139 morceaux (pages multiples, doublons internes, podcasts et fichiers locaux écartés)')
+        page.get_by_role('button', name=re.compile('^Le lycée')).click()
+        lycee = page.eval_on_selector_all('[data-carnet-row]', 'els => els.map(e => e.dataset.carnetRow)')
+        check(lycee == ['Around the World', 'Hey Ya!', 'Seven Nation Army'], 'on feuillette une playlist')
+        page.fill('[data-carnet=filter]', 'daft')
+        page.wait_for_timeout(200)
+        found = page.eval_on_selector_all('[data-carnet-row]', 'els => els.map(e => e.dataset.carnetRow)')
+        check(found == ['Around the World'], 'le filtre cherche dans tout le carnet, sans doublon')
+        page.fill('[data-carnet=filter]', '')
+        stored = page.evaluate("JSON.parse(localStorage.getItem('dq_carnet_v1')).playlists.length")
+        check(stored == 5, 'le carnet est gardé dans le navigateur')
+
         print('1. Démarrage et pilote automatique')
         check(wait_for(lambda: meta('now') == 'Billie Jean', 10, 'morceau en cours'), 'le morceau en cours est affiché')
         check(wait_for(lambda: any(r[0] == 'auto' for r in queue_rows()), 12, 'proposition auto'), 'une suite est proposée automatiquement')
@@ -180,16 +228,21 @@ try:
         page.wait_for_timeout(300)
         check(queue_rows() == [['human', chosen]], 'le choix humain chasse la proposition automatique')
         check(wait_for(lambda: ready_for(chosen), 12, 'suite du choix'), 'les suggestions portent maintenant sur la suite de ce choix')
-        page.fill('input', 'aicha')
+        page.fill('input[placeholder^="Titre"]', 'aicha')
         check(wait_for(lambda: 'Khaled' in text(), 8, 'recherche'), 'la recherche libre trouve un morceau')
         page.get_by_role('button', name='Juste après').last.click()
         page.wait_for_timeout(300)
-        page.fill('input', '')
+        page.fill('input[placeholder^="Titre"]', '')
         check(queue_rows() == [['human', 'Aïcha'], ['human', chosen]], '« Juste après » place le morceau en tête de liste')
         page.locator('[data-q] button[title="Descendre"]').first.click(); page.wait_for_timeout(200)
         check([r[1] for r in queue_rows()] == [chosen, 'Aïcha'], 'les flèches réordonnent la liste')
         page.locator('[data-q] button[title="Monter"]').last.click(); page.wait_for_timeout(200)
         check([r[1] for r in queue_rows()] == ['Aïcha', chosen], 'et dans l’autre sens')
+        page.locator('[data-carnet-row="Hey Ya!"]').get_by_role('button', name='À la suite').click(); page.wait_for_timeout(200)
+        check([r[1] for r in queue_rows()] == ['Aïcha', chosen, 'Hey Ya!'], 'un morceau du carnet s’ajoute à la liste')
+        hey = [r for r in page.eval_on_selector_all('[data-q]', 'els => els.map(e => [e.dataset.title, e.querySelector("button[title=Retirer]") ? 1 : 0])') if r[0] == 'Hey Ya!']
+        page.locator('[data-q][data-title="Hey Ya!"] button[title="Retirer"]').click(); page.wait_for_timeout(200)
+        check([r[1] for r in queue_rows()] == ['Aïcha', chosen], 'et se retire')
         check(len(spot.adds) == 1, 'rien n’a été transmis pendant ces manipulations')
         check(wait_new_track() == 'Aïcha', '« Aïcha » joue en premier')
         check(wait_new_track() == chosen, 'puis le second choix humain')
