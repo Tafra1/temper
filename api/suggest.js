@@ -9,12 +9,13 @@
  * Variables d'environnement :
  *   ANTHROPIC_API_KEY     obligatoire
  *   SUGGEST_MODEL         facultatif (défaut : claude-sonnet-5-5)
+ *   GETSONGBPM_KEY        facultatif : mesure du tempo ; sans elle, les intentions redeviennent qualitatives
  *   ALLOWED_SPOTIFY_IDS   facultatif : identifiants Spotify autorisés, séparés par des virgules.
  *                         Sans cette variable, tout compte Spotify valide est accepté.
  */
 
 import { clampContext } from '../lib/suggestCore.js';
-import { askClaude, DEFAULT_MODEL } from '../lib/claudeClient.js';
+import { suggest } from '../lib/pipeline.js';
 
 export const config = { maxDuration: 30 };
 
@@ -63,13 +64,13 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: 'user_not_allowed' });
   }
 
-  const ctx = clampContext(req.body);
-  const model = process.env.SUGGEST_MODEL || DEFAULT_MODEL;
-  const result = await askClaude(ctx, { apiKey, model });
+  const result = await suggest(clampContext(req.body));
 
   if (!result.ok) {
     const { status, ok: _ok, ...body } = result;
     return res.status(status).json(body);
   }
-  return res.status(200).json({ suggestions: result.suggestions, model: result.model, ms: result.ms });
+  return res.status(200).json({
+    suggestions: result.suggestions, tempo: result.tempo, model: result.model, ms: result.ms,
+  });
 }

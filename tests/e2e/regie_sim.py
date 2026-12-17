@@ -88,14 +88,24 @@ spot = FakeSpotify()
 spot.registry[slug('Aïcha')] = ('Aïcha', 'Khaled')
 suggest_calls = []
 
+BPMS = {}                       # titre → tempo simulé
+
 def fake_suggest(body):
     suggest_calls.append(body)
     base = body['current']['title'] if body.get('current') else 'rien'
     n = len(suggest_calls)
-    mk = lambda slot, i: {'title': f'{slot.capitalize()} {n}.{i} après {base}', 'artist': f'Artiste {slot} {n}.{i}', 'why': f'Raison {slot} {n}'}
+    base_bpm = BPMS.setdefault(base, 100)
+    step = {'MONTER': 6, 'DESCENDRE': -6}.get(body['intention'], 0)
+    window = {'MONTER': (3, 10), 'DESCENDRE': (-10, -3), 'STABLE': (-5, 5)}.get(body['intention'])
+    def mk(slot, i):
+        title = f'{slot.capitalize()} {n}.{i} après {base}'
+        BPMS[title] = base_bpm + step
+        return {'title': title, 'artist': f'Artiste {slot} {n}.{i}', 'why': f'Raison {slot} {n}',
+                'bpm': base_bpm + step, 'bpmSource': 'mesure', 'onTarget': None if slot == 'surprise' or not window else True}
     out = {slot: [mk(slot, i) for i in (1, 2, 3)] for slot in ('confort', 'decouverte', 'surprise')}
-    out['confort'][0] = {'title': f'Titre INVENTE {n}', 'artist': 'Personne', 'why': 'ne doit jamais apparaître'}
-    return {'suggestions': out, 'model': 'simulateur', 'ms': 1}
+    out['confort'][0] = {'title': f'Titre INVENTE {n}', 'artist': 'Personne', 'why': 'ne doit jamais apparaître', 'bpm': 120}
+    tempo = {'current': base_bpm, 'key': 'Am', 'window': {'min': base_bpm + window[0], 'max': base_bpm + window[1]} if window else None}
+    return {'suggestions': out, 'tempo': tempo, 'model': 'simulateur', 'ms': 1}
 
 def handle(route, request):
     url, method = request.url, request.method
@@ -213,6 +223,12 @@ try:
         check(wait_for(lambda: any(r[0] == 'auto' for r in queue_rows()), 12, 'proposition auto'), 'une suite est proposée automatiquement')
         check('INVENTE' not in text(), 'le titre inventé par le cerveau n’apparaît nulle part')
         check([c[0] for c in cards()] == ['confort', 'decouverte', 'surprise'] and text().count('Raison ') >= 3, 'trois cartes, dans l’ordre, avec leur raison')
+        tempo_attr = lambda k: page.get_attribute('[data-tempo]', f'data-{k}')
+        check(tempo_attr('tempo') == '100' and tempo_attr('window') == '95-105', 'le tempo du point de départ et la cible « Stable » sont affichés (100 BPM, 95 à 105)')
+        page.get_by_role('button', name='Monter', exact=True).click()
+        check(wait_for(lambda: tempo_attr('window') == '103-110' and meta('sugg') == 'ok', 10, 'cible monter'), '« Monter » affiche sa cible : 103 à 110 BPM')
+        shown_bpm = page.eval_on_selector_all('[data-bpm]', 'els => els.map(e => e.innerText)')
+        check(len(shown_bpm) == 3 and all('106 BPM (+6)' in b for b in shown_bpm), f'chaque carte affiche son tempo et l’écart ({shown_bpm[:1]})')
         check(len(spot.adds) == 0, 'rien n’est transmis à Spotify trop tôt')
         check(wait_for(lambda: len(spot.adds) == 1, 14, 'envoi'), 'la suite est transmise à Spotify dans la fenêtre de fin de morceau')
         first_sent = spot.by_uri(spot.adds[0])[0]

@@ -56,6 +56,9 @@ function toTrack(candidate, slot) {
     title: candidate.title,
     artist: candidate.artist,
     why: candidate.why ?? null,
+    bpm: candidate.bpm ?? null,
+    bpmSource: candidate.bpmSource ?? null,
+    onTarget: candidate.onTarget ?? null,
     slot,
     source: 'claude',
   };
@@ -84,6 +87,7 @@ export async function fetchSuggestions({ token, current, intention, excludedArti
     out[slot] = (data?.suggestions?.[slot] ?? []).map(c => toTrack(c, slot));
     for (const t of out[slot]) proposed.set(t.id, { title: t.title, artist: t.artist });
   }
+  out.tempo = data?.tempo ?? null;      // { current, key, window } : tempo mesuré du point de départ et fourchette visée
   return out;
 }
 

@@ -21,7 +21,7 @@ import { C } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.5';
+const VERSION = '0.6';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
@@ -60,7 +60,7 @@ export default function Regie() {
   const [stay, setStay] = useState(false);
   const [reroll, setReroll] = useState(0);
   const [excluded, setExcluded] = useState(() => new Set());
-  const [sugg, setSugg] = useState({ status: 'idle', slots: [], error: null, baseKey: null, secours: false });
+  const [sugg, setSugg] = useState({ status: 'idle', slots: [], error: null, baseKey: null, secours: false, tempo: null });
   const [notice, setNotice] = useState(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState({ status: 'idle', tracks: [] });
@@ -70,6 +70,7 @@ export default function Regie() {
   const playbackRef = useRef(null);
   const busyRef = useRef(false);
   const codeUsed = useRef(false);
+  const bpmMap = useRef(new Map());                  // clé du morceau → { bpm, source } (tempos connus ce soir)
 
   const commit = useCallback((q) => { queueRef.current = q; setQueue(q); saveQueue(q); }, []);
   const say = useCallback((kind, text) => setNotice({ kind, text, at: Date.now() }), []);
@@ -172,7 +173,7 @@ export default function Regie() {
   const excludedKey = [...excluded].sort().join('|');
 
   useEffect(() => {
-    if (!authed || !base) { setSugg({ status: 'idle', slots: [], error: null, baseKey: null, secours: false }); return undefined; }
+    if (!authed || !base) { setSugg({ status: 'idle', slots: [], error: null, baseKey: null, secours: false, tempo: null }); return undefined; }
     const controller = new AbortController();
     let cancelled = false;
     setSugg(s => ({ ...s, status: 'loading' }));
@@ -191,7 +192,9 @@ export default function Regie() {
           if (found.failed) break;                              // recherche en panne : inutile d'insister
           if (found.track && !taken.has(found.track.key)) {
             taken.add(found.track.key);
-            slots.push({ slot, track: { ...found.track, why: cand.why ?? null } });
+            const track = { ...found.track, why: cand.why ?? null, bpm: cand.bpm ?? null, bpmSource: cand.bpmSource ?? null, onTarget: cand.onTarget ?? null };
+            if (track.bpm) bpmMap.current.set(track.key, { bpm: track.bpm, source: track.bpmSource });
+            slots.push({ slot, track });
             break;
           }
         }
@@ -214,9 +217,10 @@ export default function Regie() {
           note: buildNote({ now: hhmm(), streak: baseStreak, humanLed: true, stay }),
           signal: controller.signal,
         });
+        if (result.tempo?.current) bpmMap.current.set(baseKey, { bpm: result.tempo.current, source: 'mesure' });
         const slots = await resolve(token, result);
         if (cancelled) return;
-        setSugg({ status: slots.length ? 'ok' : 'empty', slots, error: null, baseKey, secours: false });
+        setSugg({ status: slots.length ? 'ok' : 'empty', slots, error: null, baseKey, secours: false, tempo: result.tempo ?? null });
       } catch (e) {
         if (cancelled || e?.name === 'AbortError') return;
         // Mode secours : le catalogue local d'avril, si le cerveau ne répond pas.
@@ -231,7 +235,7 @@ export default function Regie() {
           }
         } catch { /* le secours a échoué lui aussi */ }
         if (cancelled) return;
-        setSugg({ status: slots.length ? 'ok' : 'error', slots, error: e?.message ?? 'erreur', baseKey, secours: true });
+        setSugg({ status: slots.length ? 'ok' : 'error', slots, error: e?.message ?? 'erreur', baseKey, secours: true, tempo: null });
       }
     }, 500);
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
@@ -249,7 +253,9 @@ export default function Regie() {
     if (!needsAutoFill(q)) return;
     const order = intention === 'SURPRENDRE' ? ['surprise', 'decouverte', 'confort']
       : Math.random() < 0.6 ? ['confort', 'decouverte', 'surprise'] : ['decouverte', 'confort', 'surprise'];
-    const pick = order.map(slot => sugg.slots.find(s => s.slot === slot)).find(Boolean);
+    const options = order.map(slot => sugg.slots.find(s => s.slot === slot)).filter(Boolean);
+    // À tempo égal de préférence, on prend d'abord une proposition qui respecte la fourchette.
+    const pick = options.find(o => o.track.onTarget !== false) ?? options[0];
     if (pick) commit(setAuto(q, pick.track));
   }, [autopilot, playback, sugg, queue, intention, commit]);
 
@@ -315,6 +321,15 @@ export default function Regie() {
     );
   }
 
+  const bpmOf = key => bpmMap.current.get(key) ?? null;
+  const bpmText = (t) => {
+    const known = t.bpm ? { bpm: t.bpm, source: t.bpmSource } : bpmOf(t.key);
+    return known ? `${known.source === 'estimation' ? '≈ ' : ''}${known.bpm} BPM` : null;
+  };
+  const trail = getPlayed().map(t => bpmOf(trackKey(t.title, t.artist))?.bpm ?? null).slice(-6);
+  const tempo = sugg.status === 'ok' ? sugg.tempo : null;
+  const baseBpm = tempo?.current ?? null;
+
   const progress = playback ? Math.min(playback.durationMs, playback.progressMs + (playback.isPlaying ? clock - playback.fetchedAt : 0)) : 0;
   const pendingValid = queue.pending.filter(i => !i.stale);
   const phase = phaseAt(hhmm());
@@ -334,7 +349,7 @@ export default function Regie() {
           <div style={card}>
             <div style={row}>
               <Cover src={playback.image} size={56} />
-              <TrackLine track={playback} sub={playback.isPlaying ? null : 'en pause'} />
+              <TrackLine track={playback} sub={[bpmText(playback), playback.isPlaying ? null : 'en pause'].filter(Boolean).join(' · ') || null} />
               <Btn onClick={skip} title="Passer au morceau suivant">Passer</Btn>
             </div>
             <div style={{ marginTop: 10, height: 3, background: C.surface2, borderRadius: 2 }}>
@@ -357,13 +372,13 @@ export default function Regie() {
           {pendingValid.map(item => (
             <div key={item.id} data-q="transmis" data-title={item.title} style={{ ...row, padding: 12, borderBottom: `1px solid ${C.border}` }}>
               <Cover src={item.image} />
-              <TrackLine track={item} sub={`${item.addedBy} · déjà transmis à Spotify, joue juste après`} />
+              <TrackLine track={item} sub={[`${item.addedBy} · déjà transmis à Spotify, joue juste après`, bpmText(item)].filter(Boolean).join(' · ')} />
             </div>
           ))}
           {queue.items.map((item, index) => (
             <div key={item.id} data-q={item.source} data-title={item.title} style={{ ...row, padding: 12, borderBottom: `1px solid ${C.border}` }}>
               <Cover src={item.image} />
-              <TrackLine track={item} sub={item.source === 'auto' ? 'proposé par Disquaire' : `choisi par ${item.addedBy}`} />
+              <TrackLine track={item} sub={[item.source === 'auto' ? 'proposé par Disquaire' : `choisi par ${item.addedBy}`, bpmText(item)].filter(Boolean).join(' · ')} />
               {item.source === 'human' && <>
                 <Btn tone="ghost" onClick={() => commit(moveItem(queueRef.current, item.id, -1))} disabled={index === 0} title="Monter" style={{ padding: '6px 9px' }}>↑</Btn>
                 <Btn tone="ghost" onClick={() => commit(moveItem(queueRef.current, item.id, 1))} disabled={queue.items[index + 1]?.source !== 'human'} title="Descendre" style={{ padding: '6px 9px' }}>↓</Btn>
@@ -393,6 +408,14 @@ export default function Regie() {
             <Btn key={i} tone={intention === i ? 'on' : 'plain'} onClick={() => setIntention(i)} style={{ flex: 1, padding: '8px 4px', fontSize: 12 }}>{INTENTION_LABELS[i]}</Btn>
           ))}
         </div>
+        <div data-tempo={baseBpm ?? ''} data-window={tempo?.window ? `${tempo.window.min}-${tempo.window.max}` : ''} style={{ fontSize: 12, color: C.dim, marginBottom: 10, lineHeight: 1.6 }}>
+          {trail.some(Boolean) && <div>Tempo de la soirée : {trail.map(b => b ?? '?').join(' → ')} BPM</div>}
+          {sugg.status === 'ok' && !sugg.secours && (baseBpm
+            ? <div>Point de départ : {baseBpm} BPM{tempo.key ? ` (${tempo.key})` : ''}{tempo.window
+                ? <> · cible « {INTENTION_LABELS[intention]} » : <span style={{ color: C.accent }}>{tempo.window.min} à {tempo.window.max} BPM</span></>
+                : ' · pas de contrainte de tempo'}</div>
+            : <div>Tempo du point de départ inconnu : l’intention reste qualitative pour ce morceau.</div>)}
+        </div>
         {sugg.status === 'loading' && <div style={{ ...card, color: C.dim, fontSize: 13 }}>Disquaire cherche la suite…</div>}
         {sugg.status === 'empty' && <div style={{ ...card, color: C.dim, fontSize: 13 }}>Aucune proposition trouvée sur Spotify. Rebats les dés.</div>}
         {sugg.status === 'error' && <div style={{ ...card, color: C.red, fontSize: 13 }}>Pas de proposition pour l’instant ({sugg.error}). La recherche ci-dessous reste disponible.</div>}
@@ -402,7 +425,16 @@ export default function Regie() {
             <div style={row}>
               <Cover src={track.image} />
               <TrackLine track={track} />
-              <span style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', color: SLOT_META[slot].color }}>{SLOT_META[slot].label}</span>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', color: SLOT_META[slot].color }}>{SLOT_META[slot].label}</div>
+                {track.bpm && (
+                  <div data-bpm={track.bpm} style={{ fontSize: 12, marginTop: 3, color: track.onTarget === false ? C.red : C.text }}>
+                    {track.bpmSource === 'estimation' ? '≈ ' : ''}{track.bpm} BPM
+                    {baseBpm ? ` (${track.bpm - baseBpm >= 0 ? '+' : ''}${track.bpm - baseBpm})` : ''}
+                    {track.onTarget === false ? ' · hors cible' : ''}
+                  </div>
+                )}
+              </div>
             </div>
             {track.why && <div style={{ fontSize: 12, color: C.dim, fontStyle: 'italic', margin: '8px 0 0' }}>{track.why}</div>}
             <div style={{ ...row, marginTop: 10 }}>
@@ -440,7 +472,7 @@ export default function Regie() {
         {notice && <div style={{ color: notice.kind === 'error' ? C.red : C.green, marginBottom: 10, fontSize: 12 }}>{notice.text}</div>}
         {excluded.size > 0 && <div style={{ marginBottom: 8 }}>Pas ce soir : {[...excluded].join(', ')} · <a onClick={() => setExcluded(new Set())} style={{ color: C.accent, cursor: 'pointer' }}>tout réautoriser</a></div>}
         <div style={{ ...row, justifyContent: 'space-between' }}>
-          <span>DISQUAIRE · v{VERSION}</span>
+          <span>DISQUAIRE · v{VERSION} · tempos : <a href="https://getsongbpm.com" target="_blank" rel="noreferrer" style={{ color: C.dim }}>GetSongBPM</a></span>
           <span>
             <a href="/?classique" style={{ color: C.dim }}>ancienne interface</a>{' · '}
             <a onClick={disconnect} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>déconnecter Spotify</a>

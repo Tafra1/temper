@@ -10,7 +10,8 @@
  */
 
 import { clampContext } from '../lib/suggestCore.js';
-import { askClaude, DEFAULT_MODEL } from '../lib/claudeClient.js';
+import { DEFAULT_MODEL } from '../lib/claudeClient.js';
+import { suggest } from '../lib/pipeline.js';
 
 export const config = { maxDuration: 30 };
 
@@ -48,12 +49,12 @@ export default async function handler(req, res) {
   if (!apiKey) return res.status(200).json({ ok: false, error: 'anthropic_key_missing' });
 
   const model = process.env.SUGGEST_MODEL || DEFAULT_MODEL;
-  const result = await askClaude(clampContext(scenario), { apiKey, model });
+  const result = await suggest(clampContext(scenario));
 
   const { status: _status, ok, suggestions, ...rest } = result;
   const body = ok
-    ? { ok: true, version: '0.3', ...rest, scenario, suggestions }
-    : { ok: false, version: '0.3', model, ...rest };
+    ? { ok: true, version: '0.6', ...rest, scenario, suggestions }
+    : { ok: false, version: '0.6', model, ...rest };
 
   if (result.ok) cache.set(id, { at: Date.now(), body });
   return res.status(200).json(body);

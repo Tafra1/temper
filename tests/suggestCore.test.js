@@ -83,7 +83,8 @@ test('sanitizeSuggestions retire déjà joué, déjà proposé, exclu, doublons 
       { title: 'September', artist: 'Earth, Wind & Fire' },
       { title: 'Got to Be Real', artist: 'Cheryl Lynn' },
       { title: 'Boogie Wonderland', artist: 'Earth, Wind & Fire' },
-      { title: 'Good Times', artist: 'Chic' },                                                 // 4e : coupé
+      { title: 'Good Times', artist: 'Chic', bpm: 111 },
+      { title: 'Lady Marmalade', artist: 'Labelle', bpm: 999 },                                // 5e : coupé
     ],
     decouverte: [
       { title: 'Le Freak', artist: 'CHIC' },                                                   // déjà proposé
@@ -95,9 +96,10 @@ test('sanitizeSuggestions retire déjà joué, déjà proposé, exclu, doublons 
   }, ctx);
 
   // « Rock with You » tombe aussi : même artiste que le morceau en cours
-  assert.deepEqual(out.confort.map(t => t.title), ['September', 'Got to Be Real', 'Boogie Wonderland']);
+  assert.deepEqual(out.confort.map(t => t.title), ['September', 'Got to Be Real', 'Boogie Wonderland', 'Good Times']);
   assert.deepEqual(out.decouverte.map(t => t.title), ['Cola']);
   assert.equal(out.decouverte[0].why.length, 140);
   assert.deepEqual(out.surprise, []);
-  assert.equal(countSuggestions(out), 4);
+  assert.equal(out.confort[3].bpm, 111);                       // l'estimation de tempo est conservée
+  assert.equal(countSuggestions(out), 5);
 });
