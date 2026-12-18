@@ -1,0 +1,78 @@
+"""Capture d'écran de la régie avec des données factices réalistes, pour juger un habillage.
+Usage : python3 tests/e2e/screenshot.py [habillage] [largeur]   (après `npx vite build`)"""
+import json, subprocess, sys, time, urllib.parse, re, unicodedata
+from playwright.sync_api import sync_playwright
+
+SKIN = sys.argv[1] if len(sys.argv) > 1 else 'hifi'
+WIDTH = int(sys.argv[2]) if len(sys.argv) > 2 else 430
+PORT = 4174
+T0 = time.time()
+
+def slug(s):
+    s = ''.join(c for c in unicodedata.normalize('NFD', s) if unicodedata.category(c) != 'Mn').lower()
+    return re.sub(r'[^a-z0-9]+', '-', s).strip('-')
+
+PALETTE = ['#b5523b', '#3b6fb5', '#5b8f4e', '#8a4fa3', '#c79a2e', '#2e8f8f', '#a34f6b']
+def cover(title):
+    color = PALETTE[sum(map(ord, title)) % len(PALETTE)]
+    svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><rect width='300' height='300' fill='{color}'/><circle cx='150' cy='150' r='95' fill='rgba(0,0,0,.28)'/><circle cx='150' cy='150' r='16' fill='{color}'/></svg>"
+    return 'data:image/svg+xml,' + urllib.parse.quote(svg)
+
+def item(title, artist, dur=258000):
+    return {'id': slug(title + artist), 'type': 'track', 'name': title, 'uri': 'spotify:track:' + slug(title + artist),
+            'duration_ms': dur, 'artists': [{'name': artist}], 'album': {'images': [{'url': cover(title)}, {'url': cover(title)}]}}
+
+SUGG = {'suggestions': {
+    'confort': [{'title': 'Get Lucky', 'artist': 'Daft Punk', 'why': 'Même tempo, groove disco-funk que la salle reconnaît', 'bpm': 121, 'bpmSource': 'mesure', 'onTarget': True}],
+    'decouverte': [{'title': 'The Glow of Love', 'artist': 'Change', 'why': 'Disco italo-new-yorkais de 1980, voix de Luther Vandross', 'bpm': 119, 'bpmSource': 'mesure', 'onTarget': True}],
+    'surprise': [{'title': 'Les Démons de minuit', 'artist': 'Images', 'why': 'Pont vers la variété française des années 80', 'bpm': 128, 'bpmSource': 'estimation', 'onTarget': None}],
+}, 'tempo': {'current': 116, 'key': 'F♯m', 'window': {'min': 119, 'max': 126}}, 'model': 'x', 'ms': 1}
+
+CATALOGUE = {t: a for t, a in [('Get Lucky', 'Daft Punk'), ('The Glow of Love', 'Change'), ('Les Démons de minuit', 'Images'), ('Aïcha', 'Khaled'), ("Let's Groove", 'Earth, Wind & Fire')]}
+
+def handle(route, request):
+    url = urllib.parse.urlparse(request.url)
+    qs = urllib.parse.parse_qs(url.query)
+    ok = lambda d: route.fulfill(status=200, content_type='application/json', body=json.dumps(d))
+    if url.path.endswith('/api/suggest'): return ok(SUGG)
+    if 'accounts.spotify.com' in request.url: return ok({'access_token': 't', 'expires_in': 3600})
+    if url.path.endswith('/currently-playing'):
+        return ok({'item': item('Billie Jean', 'Michael Jackson', 294000), 'is_playing': True, 'progress_ms': 97000 + int((time.time() - T0) * 1000)})
+    if url.path.endswith('/v1/search'):
+        q = qs['q'][0]
+        hits = [item(t, a) for t, a in CATALOGUE.items() if slug(t) in slug(q)]
+        return ok({'tracks': {'items': hits[:3]}})
+    return route.fulfill(status=204, body='')
+
+queue = {'items': [
+    {'id': 'q1', 'key': 'aicha|khaled', 'title': 'Aïcha', 'artist': 'Khaled', 'uri': 'spotify:track:a', 'image': cover('Aïcha'), 'source': 'human', 'addedBy': 'Sara', 'bpm': 85, 'bpmSource': 'mesure'},
+    {'id': 'q2', 'key': 'let s groove|earth', 'title': "Let's Groove", 'artist': 'Earth, Wind & Fire', 'uri': 'spotify:track:b', 'image': cover("Let's Groove"), 'source': 'human', 'addedBy': 'Régie', 'bpm': 123, 'bpmSource': 'mesure'},
+], 'streak': 0}
+
+server = subprocess.Popen(['npx', 'vite', 'preview', '--port', str(PORT), '--strictPort'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    time.sleep(2.5)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        ctx = browser.new_context(viewport={'width': WIDTH, 'height': 900}, device_scale_factor=2)
+        ctx.add_init_script(f"""
+            localStorage.setItem('spotify_token', 't'); localStorage.setItem('spotify_refresh', 'r');
+            localStorage.setItem('spotify_expires', String(Date.now() + 3600e3));
+            localStorage.setItem('dq_skin', {json.dumps(SKIN)});
+            if (!localStorage.getItem('dq_queue_v1')) localStorage.setItem('dq_queue_v1', {json.dumps(json.dumps(queue))});
+        """)
+        page = ctx.new_page()
+        page.route('**/api/suggest', handle)
+        page.route('https://api.spotify.com/**', handle)
+        page.route('https://accounts.spotify.com/**', handle)
+        page.goto(f'http://localhost:{PORT}/')
+        page.wait_for_selector('[data-slot=surprise]', timeout=15000)
+        page.get_by_role('button', name='Monter', exact=True).click()
+        page.wait_for_selector('[data-slot=surprise]', timeout=15000)
+        page.wait_for_timeout(600)
+        out = f'/tmp/regie-{SKIN}-{WIDTH}.png'
+        page.screenshot(path=out, full_page=True)
+        print(out)
+        browser.close()
+finally:
+    server.terminate()

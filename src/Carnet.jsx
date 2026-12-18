@@ -89,13 +89,13 @@ export default function Carnet({ onAdd, playedKeys, say }) {
       right={<Btn tone="ghost" onClick={openPicker} style={{ padding: '5px 10px', fontSize: 12 }}>{carnet ? 'Changer les playlists' : 'Choisir mes playlists'}</Btn>}
     >
       {!carnet && !picker && (
-        <div style={{ ...card, color: C.dim, fontSize: 13 }}>
+        <div className="dq-card" style={{ ...card, color: C.dim, fontSize: 13 }}>
           Le carnet réunit tes playlists Spotify pour y piocher pendant la soirée. L’application les lit directement sur ton compte.
         </div>
       )}
 
       {picker && (
-        <div data-carnet="picker" style={{ ...card, marginBottom: 10 }}>
+        <div data-carnet="picker" className="dq-card" style={{ ...card, marginBottom: 10 }}>
           {picker.status === 'loading' && <div style={{ color: C.dim, fontSize: 13 }}>Lecture de tes playlists sur Spotify…</div>}
           {picker.status === 'error' && <div style={{ color: C.red, fontSize: 13 }}>Spotify n’a pas donné accès aux playlists : {picker.error}. Si le message parle d’autorisation, déconnecte puis reconnecte Spotify (bas de page).</div>}
           {(picker.status === 'ready' || picker.status === 'fetching') && <>
@@ -129,10 +129,10 @@ export default function Carnet({ onAdd, playedKeys, say }) {
           ))}
         </div>
         <input
-          data-carnet="filter" value={filter} onChange={e => { setFilter(e.target.value); setShown(PAGE); }} placeholder="Filtrer dans tout le carnet…"
+          className="dq-input" data-carnet="filter" value={filter} onChange={e => { setFilter(e.target.value); setShown(PAGE); }} placeholder="Filtrer dans tout le carnet…"
           style={{ width: '100%', boxSizing: 'border-box', background: C.surface, color: C.text, border: `1px solid ${C.border}`, borderRadius: 10, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', outline: 'none', marginBottom: 8 }}
         />
-        <div style={{ ...card, padding: 0 }}>
+        <div className="dq-card" style={{ ...card, padding: 0 }}>
           {rows.slice(0, shown).map((t) => {
             const played = playedKeys.has(t.key);
             return (

@@ -14,7 +14,8 @@ export function Btn({ children, onClick, disabled, tone = 'plain', title, style 
   };
   return (
     <button
-      onClick={onClick} disabled={disabled} title={title}
+      className={`dq-btn is-${tone}`}
+      onClick={onClick} disabled={disabled} title={title} aria-label={typeof children === 'string' && children.length <= 2 ? title : undefined}
       style={{
         ...tones[tone], borderRadius: 8, padding: '9px 12px', fontSize: 13, fontFamily: 'inherit',
         cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.4 : 1, ...style,
@@ -32,9 +33,9 @@ export function Cover({ src, size = 44 }) {
 export function TrackLine({ track, sub }) {
   return (
     <div style={{ minWidth: 0, flex: 1 }}>
-      <div style={{ fontSize: 14, color: C.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.title}</div>
-      <div style={{ fontSize: 12, color: C.dim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.artist}</div>
-      {sub && <div style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>{sub}</div>}
+      <div className="dq-title" style={{ fontSize: 14, color: C.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.title}</div>
+      <div className="dq-artist" style={{ fontSize: 12, color: C.dim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.artist}</div>
+      {sub && <div className="dq-sub" style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>{sub}</div>}
     </div>
   );
 }
@@ -43,7 +44,7 @@ export function Section({ title, right, children }) {
   return (
     <section style={{ marginTop: 22 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 11, letterSpacing: '0.14em', textTransform: 'uppercase', color: C.dim, fontWeight: 500 }}>{title}</h2>
+        <h2 className="dq-label" style={{ margin: 0, fontSize: 11, letterSpacing: '0.14em', textTransform: 'uppercase', color: C.dim, fontWeight: 500 }}>{title}</h2>
         {right}
       </div>
       {children}
