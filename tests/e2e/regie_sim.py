@@ -227,7 +227,7 @@ try:
         check(tempo_attr('tempo') == '100' and tempo_attr('window') == '95-105', 'le tempo du point de départ et la cible « Stable » sont affichés (100 BPM, 95 à 105)')
         page.get_by_role('button', name='Monter', exact=True).click()
         check(wait_for(lambda: tempo_attr('window') == '103-110' and meta('sugg') == 'ok', 10, 'cible monter'), '« Monter » affiche sa cible : 103 à 110 BPM')
-        shown_bpm = page.eval_on_selector_all('[data-bpm]', 'els => els.map(e => e.innerText)')
+        shown_bpm = page.eval_on_selector_all('[data-bpm]', 'els => els.map(e => e.textContent)')
         check(len(shown_bpm) == 3 and all('106 BPM (+6)' in b for b in shown_bpm), f'chaque carte affiche son tempo et l’écart ({shown_bpm[:1]})')
         check(len(spot.adds) == 0, 'rien n’est transmis à Spotify trop tôt')
         check(wait_for(lambda: len(spot.adds) == 1, 14, 'envoi'), 'la suite est transmise à Spotify dans la fenêtre de fin de morceau')

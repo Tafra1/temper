@@ -26,13 +26,13 @@ export function Btn({ children, onClick, disabled, tone = 'plain', title, style 
 
 export function Cover({ src, size = 44 }) {
   return src
-    ? <img src={src} alt="" width={size} height={size} style={{ borderRadius: 6, flexShrink: 0, objectFit: 'cover' }} />
-    : <div style={{ width: size, height: size, borderRadius: 6, background: C.surface2, flexShrink: 0 }} />;
+    ? <img className="dq-cover" src={src} alt="" width={size} height={size} style={{ borderRadius: 6, flexShrink: 0, objectFit: 'cover' }} />
+    : <div className="dq-cover" style={{ width: size, height: size, borderRadius: 6, background: C.surface2, flexShrink: 0 }} />;
 }
 
 export function TrackLine({ track, sub }) {
   return (
-    <div style={{ minWidth: 0, flex: 1 }}>
+    <div className="dq-line" style={{ minWidth: 0, flex: 1 }}>
       <div className="dq-title" style={{ fontSize: 14, color: C.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.title}</div>
       <div className="dq-artist" style={{ fontSize: 12, color: C.dim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.artist}</div>
       {sub && <div className="dq-sub" style={{ fontSize: 11, color: C.dim, marginTop: 2 }}>{sub}</div>}
@@ -40,10 +40,10 @@ export function TrackLine({ track, sub }) {
   );
 }
 
-export function Section({ title, right, children }) {
+export function Section({ title, right, children, name }) {
   return (
-    <section style={{ marginTop: 22 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 8 }}>
+    <section className="dq-section" data-section={name} style={{ marginTop: 22 }}>
+      <div className="dq-head" style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 8 }}>
         <h2 className="dq-label" style={{ margin: 0, fontSize: 11, letterSpacing: '0.14em', textTransform: 'uppercase', color: C.dim, fontWeight: 500 }}>{title}</h2>
         {right}
       </div>

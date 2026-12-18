@@ -21,7 +21,7 @@ import { C, SKINS, savedSkin, applySkin } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.7';
+const VERSION = '0.8';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
@@ -312,8 +312,8 @@ export default function Regie() {
 
   if (!authed) {
     return (
-      <div className={`skin-${skin}`} style={page}><div style={{ ...column, paddingTop: 90, textAlign: 'center' }}>
-        <div style={{ fontSize: 26, letterSpacing: '0.2em' }}>DISQUAIRE</div>
+      <div className={`dq-page skin-${skin}`} style={page}><div className="dq-column dq-login" style={{ ...column, paddingTop: 90, textAlign: 'center' }}>
+        <div className="dq-brand" style={{ fontSize: 26, letterSpacing: '0.2em' }}>Disquaire</div>
         <p style={{ color: C.dim, fontSize: 14, margin: '14px 0 28px' }}>Régie de la soirée. Connecte le compte Spotify qui diffuse la musique.</p>
         <Btn tone="accent" onClick={redirectToSpotify} style={{ padding: '13px 22px', fontSize: 15 }}>Se connecter à Spotify</Btn>
         {authError && <p style={{ color: C.red, fontSize: 13, marginTop: 18 }}>{authError}</p>}
@@ -337,17 +337,17 @@ export default function Regie() {
   const nothingPlanned = queue.items.length === 0 && pendingValid.length === 0;
 
   return (
-    <div className={`skin-${skin}`} style={page}><div style={column}>
-      <header style={{ ...row, justifyContent: 'space-between' }}>
-        <div className="dq-brand" style={{ fontSize: 15, letterSpacing: '0.2em' }}>DISQUAIRE <span style={{ color: C.dim, letterSpacing: '0.08em', fontSize: 11 }}>régie</span></div>
-        <div style={{ fontSize: 11, color: C.dim }}>{phase ? phase.label : 'hors soirée'} · {hhmm()}</div>
+    <div className={`dq-page skin-${skin}`} style={page}><div className="dq-column" style={column}>
+      <header className="dq-header" style={{ ...row, justifyContent: 'space-between' }}>
+        <div className="dq-brand" style={{ fontSize: 15, letterSpacing: '0.2em' }}>Disquaire <span className="dq-role" style={{ color: C.dim, letterSpacing: '0.08em', fontSize: 11 }}>régie</span></div>
+        <div className="dq-phase" style={{ fontSize: 11, color: C.dim }}><span className="dq-phase-name">{phase ? phase.label : 'hors soirée'}</span> <span className="dq-clock">{hhmm()}</span></div>
       </header>
 
       {/* En cours */}
-      <Section title="En cours">
+      <Section name="now" title="En cours">
         <span data-now={playback?.title ?? ''} data-base={base?.title ?? ''} data-sugg={sugg.status} hidden />
         {playback ? (
-          <div className="dq-card dq-display" style={card}>
+          <div className={`dq-card dq-display dq-now${playback.isPlaying ? ' is-playing' : ''}`} style={card}>
             <div style={row}>
               <Cover src={playback.image} size={56} />
               <TrackLine track={playback} sub={[bpmText(playback), playback.isPlaying ? null : 'en pause'].filter(Boolean).join(' · ') || null} />
@@ -368,16 +368,16 @@ export default function Regie() {
       </Section>
 
       {/* À suivre */}
-      <Section title="À suivre">
-        <div className="dq-card" style={{ ...card, padding: 0 }}>
+      <Section name="queue" title="À suivre">
+        <div className="dq-card dq-queue" style={{ ...card, padding: 0 }}>
           {pendingValid.map(item => (
-            <div key={item.id} data-q="transmis" data-title={item.title} style={{ ...row, padding: 12, borderBottom: `1px solid ${C.border}` }}>
+            <div key={item.id} className="dq-qrow" data-q="transmis" data-title={item.title} style={{ ...row, padding: 12, borderBottom: `1px solid ${C.border}` }}>
               <Cover src={item.image} />
               <TrackLine track={item} sub={[`${item.addedBy} · déjà transmis à Spotify, joue juste après`, bpmText(item)].filter(Boolean).join(' · ')} />
             </div>
           ))}
           {queue.items.map((item, index) => (
-            <div key={item.id} data-q={item.source} data-title={item.title} style={{ ...row, padding: 12, borderBottom: `1px solid ${C.border}` }}>
+            <div key={item.id} className="dq-qrow" data-q={item.source} data-title={item.title} style={{ ...row, padding: 12, borderBottom: `1px solid ${C.border}` }}>
               <Cover src={item.image} />
               <TrackLine track={item} sub={[item.source === 'auto' ? 'proposé par Disquaire' : `choisi par ${item.addedBy}`, bpmText(item)].filter(Boolean).join(' · ')} />
               {item.source === 'human' && <>
@@ -393,7 +393,7 @@ export default function Regie() {
             </div>
           )}
         </div>
-        <div style={{ ...row, marginTop: 10, flexWrap: 'wrap' }}>
+        <div className="dq-toggles" style={{ ...row, marginTop: 10, flexWrap: 'wrap' }}>
           <Btn tone={autopilot ? 'on' : 'plain'} onClick={() => setAutopilot(v => !v)}>Pilote automatique : {autopilot ? 'oui' : 'non'}</Btn>
           <Btn tone={stay ? 'on' : 'plain'} onClick={() => setStay(v => !v)} title="Rester dans l'univers actuel au lieu de revenir vers le plan de la soirée">On reste là-dessus : {stay ? 'oui' : 'non'}</Btn>
         </div>
@@ -401,10 +401,11 @@ export default function Regie() {
 
       {/* Suggestions */}
       <Section
+        name="next"
         title={base ? `La suite après « ${base.title} »` : 'La suite'}
         right={<Btn tone="ghost" onClick={rollDice} disabled={sugg.status === 'loading'} style={{ padding: '5px 10px', fontSize: 12 }}>Rebattre les dés</Btn>}
       >
-        <div style={{ ...row, marginBottom: 10 }}>
+        <div className="dq-intentions" style={{ ...row, marginBottom: 10 }}>
           {INTENTIONS.map(i => (
             <Btn key={i} tone={intention === i ? 'on' : 'plain'} onClick={() => setIntention(i)} style={{ flex: 1, padding: '8px 4px', fontSize: 12 }}>{INTENTION_LABELS[i]}</Btn>
           ))}
@@ -422,23 +423,24 @@ export default function Regie() {
         {sugg.status === 'error' && <div className="dq-card" style={{ ...card, color: C.red, fontSize: 13 }}>Pas de proposition pour l’instant ({sugg.error}). La recherche ci-dessous reste disponible.</div>}
         {sugg.status === 'ok' && sugg.secours && <div style={{ fontSize: 11, color: C.red, marginBottom: 8 }}>Mode secours : catalogue local ({sugg.error})</div>}
         {sugg.status === 'ok' && sugg.slots.map(({ slot, track }) => (
-          <div key={slot} data-slot={slot} data-title={track.title} className="dq-card" style={{ ...card, marginBottom: 8, borderLeft: `3px solid ${SLOT_META[slot].color}` }}>
+          <div key={slot} data-slot={slot} data-title={track.title} className="dq-card dq-sugg" style={{ ...card, marginBottom: 8, borderLeft: `3px solid ${SLOT_META[slot].color}` }}>
             <div style={row}>
               <Cover src={track.image} />
               <TrackLine track={track} />
-              <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                <div style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', color: SLOT_META[slot].color }}>{SLOT_META[slot].label}</div>
+              <div className="dq-tag" style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div className="dq-slot" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', color: SLOT_META[slot].color }}>{SLOT_META[slot].label}</div>
                 {track.bpm && (
-                  <div data-bpm={track.bpm} style={{ fontSize: 12, marginTop: 3, color: track.onTarget === false ? C.red : C.text }}>
-                    {track.bpmSource === 'estimation' ? '≈ ' : ''}{track.bpm} BPM
-                    {baseBpm ? ` (${track.bpm - baseBpm >= 0 ? '+' : ''}${track.bpm - baseBpm})` : ''}
-                    {track.onTarget === false ? ' · hors cible' : ''}
+                  <div className={`dq-bpm${track.onTarget === false ? ' is-off' : ''}`} data-bpm={track.bpm} style={{ fontSize: 12, marginTop: 3, color: track.onTarget === false ? C.red : C.text }}>
+                    <span className="dq-bpm-n">{track.bpmSource === 'estimation' ? '≈ ' : ''}{track.bpm}</span>{' '}
+                    <span className="dq-bpm-u">BPM</span>
+                    {baseBpm ? <span className="dq-bpm-d">{` (${track.bpm - baseBpm >= 0 ? '+' : ''}${track.bpm - baseBpm})`}</span> : null}
+                    {track.onTarget === false ? <span className="dq-off"> · hors cible</span> : null}
                   </div>
                 )}
               </div>
             </div>
-            {track.why && <div style={{ fontSize: 12, color: C.dim, fontStyle: 'italic', margin: '8px 0 0' }}>{track.why}</div>}
-            <div style={{ ...row, marginTop: 10 }}>
+            {track.why && <div className="dq-why" style={{ fontSize: 12, color: C.dim, fontStyle: 'italic', margin: '8px 0 0' }}>{track.why}</div>}
+            <div className="dq-actions" style={{ ...row, marginTop: 10 }}>
               <Btn tone="accent" onClick={() => add(track, 'end')} style={{ flex: 1 }}>À la suite</Btn>
               <Btn onClick={() => add(track, 'next')} style={{ flex: 1 }}>Juste après</Btn>
               <Btn tone="ghost" onClick={() => exclude(track.artist)} title="Ne plus proposer cet artiste ce soir">Pas ce soir</Btn>
@@ -451,7 +453,7 @@ export default function Regie() {
       <Carnet onAdd={add} playedKeys={new Set(getPlayed().map(t => trackKey(t.title, t.artist)))} say={say} />
 
       {/* Recherche */}
-      <Section title="Chercher un morceau">
+      <Section name="search" title="Chercher un morceau">
         <input
           className="dq-input" value={query} onChange={e => setQuery(e.target.value)} placeholder="Titre, artiste…"
           style={{ width: '100%', boxSizing: 'border-box', background: C.surface, color: C.text, border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 14px', fontSize: 15, fontFamily: 'inherit', outline: 'none' }}
@@ -460,7 +462,7 @@ export default function Regie() {
         {results.status === 'error' && <div style={{ fontSize: 12, color: C.red, marginTop: 8 }}>La recherche Spotify a échoué.</div>}
         {results.status === 'ok' && results.tracks.length === 0 && <div style={{ fontSize: 12, color: C.dim, marginTop: 8 }}>Aucun résultat.</div>}
         {results.tracks.map(track => (
-          <div key={track.id} className="dq-card" style={{ ...row, ...card, marginTop: 8 }}>
+          <div key={track.id} className="dq-card dq-result" style={{ ...row, ...card, marginTop: 8 }}>
             <Cover src={track.image} />
             <TrackLine track={track} />
             <Btn tone="accent" onClick={() => add(track, 'end')} title="Ajouter à la suite" style={{ padding: '8px 10px' }}>À la suite</Btn>
@@ -469,20 +471,17 @@ export default function Regie() {
         ))}
       </Section>
 
-      <footer style={{ marginTop: 30, fontSize: 11, color: C.dim }}>
+      <footer className="dq-footer" style={{ marginTop: 30, fontSize: 11, color: C.dim }}>
         {notice && <div style={{ color: notice.kind === 'error' ? C.red : C.green, marginBottom: 10, fontSize: 12 }}>{notice.text}</div>}
         {excluded.size > 0 && <div style={{ marginBottom: 8 }}>Pas ce soir : {[...excluded].join(', ')} · <a onClick={() => setExcluded(new Set())} style={{ color: C.accent, cursor: 'pointer' }}>tout réautoriser</a></div>}
-        <div data-skin={skin} style={{ marginBottom: 10 }}>
-          Habillage :{' '}
-          {Object.entries(SKINS).map(([name, def], i) => (
-            <span key={name}>
-              {i > 0 && ' · '}
-              <a onClick={() => setSkin(applySkin(name))} style={{ cursor: 'pointer', color: skin === name ? C.accent : C.dim, textDecoration: skin === name ? 'none' : 'underline' }}>{def.label}</a>
-            </span>
-          ))}
-        </div>
+        <label data-skin={skin} className="dq-skinpick" style={{ display: 'block', marginBottom: 12, fontSize: 13 }}>
+          Habillage{' '}
+          <select value={skin} onChange={e => setSkin(applySkin(e.target.value))} style={{ font: 'inherit', padding: '6px 8px', marginLeft: 6 }}>
+            {Object.entries(SKINS).map(([name, def]) => <option key={name} value={name}>{def.label}</option>)}
+          </select>
+        </label>
         <div style={{ ...row, justifyContent: 'space-between' }}>
-          <span>DISQUAIRE · v{VERSION} · tempos : <a href="https://getsongbpm.com" target="_blank" rel="noreferrer" style={{ color: C.dim }}>GetSongBPM</a></span>
+          <span>Disquaire · v{VERSION} · tempos : <a href="https://getsongbpm.com" target="_blank" rel="noreferrer" style={{ color: C.dim }}>GetSongBPM</a></span>
           <span>
             <a href="/?classique" style={{ color: C.dim }}>ancienne interface</a>{' · '}
             <a onClick={disconnect} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>déconnecter Spotify</a>

@@ -85,6 +85,7 @@ export default function Carnet({ onAdd, playedKeys, say }) {
 
   return (
     <Section
+      name="carnet"
       title={title}
       right={<Btn tone="ghost" onClick={openPicker} style={{ padding: '5px 10px', fontSize: 12 }}>{carnet ? 'Changer les playlists' : 'Choisir mes playlists'}</Btn>}
     >

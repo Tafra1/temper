@@ -4,11 +4,23 @@
 // dans skins.css qui s'appliquent quand la page porte la classe « skin-<nom> ».
 
 export const SKINS = {
-  hifi: {
-    label: 'Chaîne hi-fi',
-    bg: '#17181a', surface: '#26282b', surface2: '#34373b', border: '#0b0c0d',
-    text: '#ece8df', dim: '#9d988c', accent: '#ffb000', accentDim: '#5c4000',
-    red: '#ff6a55', green: '#9bd66f',
+  bac: {
+    label: 'Bac à disques',
+    bg: '#b8935a', surface: '#f4eedf', surface2: '#fffdf6', border: '#1c1712',
+    text: '#1c1712', dim: '#4a4034', accent: '#e8380d', accentDim: '#ffe94a',
+    red: '#b81d08', green: '#1c6b34',
+  },
+  affiche: {
+    label: 'Affiche de bal',
+    bg: '#f2b705', surface: '#f2b705', surface2: '#dba400', border: '#111111',
+    text: '#111111', dim: '#3d3005', accent: '#c81d0c', accentDim: '#111111',
+    red: '#a3140a', green: '#0b5d2a',
+  },
+  tableau: {
+    label: 'Tableau des départs',
+    bg: '#041a4a', surface: '#0b2f80', surface2: '#0a2668', border: '#041a4a',
+    text: '#ffffff', dim: '#b5c7ee', accent: '#ffd400', accentDim: '#0a2668',
+    red: '#ff8a7a', green: '#8ff0a4',
   },
   sobre: {
     label: 'Sobre',
@@ -19,10 +31,13 @@ export const SKINS = {
 };
 
 const STORAGE_KEY = 'dq_skin';
-export const DEFAULT_SKIN = 'hifi';
+export const DEFAULT_SKIN = 'bac';
 
+// Un lien « ?habillage=affiche » choisit l'habillage et le retient sur l'appareil.
 export function savedSkin() {
   try {
+    const asked = new URLSearchParams(window.location.search).get('habillage');
+    if (SKINS[asked]) { localStorage.setItem(STORAGE_KEY, asked); return asked; }
     const s = localStorage.getItem(STORAGE_KEY);
     return SKINS[s] ? s : DEFAULT_SKIN;
   } catch {
