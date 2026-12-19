@@ -4,23 +4,11 @@
 // dans skins.css qui s'appliquent quand la page porte la classe « skin-<nom> ».
 
 export const SKINS = {
-  bac: {
-    label: 'Bac à disques',
-    bg: '#b8935a', surface: '#f4eedf', surface2: '#fffdf6', border: '#1c1712',
-    text: '#1c1712', dim: '#4a4034', accent: '#e8380d', accentDim: '#ffe94a',
-    red: '#b81d08', green: '#1c6b34',
-  },
   affiche: {
-    label: 'Affiche de bal',
+    label: 'Affiche',
     bg: '#f2b705', surface: '#f2b705', surface2: '#dba400', border: '#111111',
     text: '#111111', dim: '#3d3005', accent: '#c81d0c', accentDim: '#111111',
     red: '#a3140a', green: '#0b5d2a',
-  },
-  tableau: {
-    label: 'Tableau des départs',
-    bg: '#041a4a', surface: '#0b2f80', surface2: '#0a2668', border: '#041a4a',
-    text: '#ffffff', dim: '#b5c7ee', accent: '#ffd400', accentDim: '#0a2668',
-    red: '#ff8a7a', green: '#8ff0a4',
   },
   sobre: {
     label: 'Sobre',
@@ -31,7 +19,7 @@ export const SKINS = {
 };
 
 const STORAGE_KEY = 'dq_skin';
-export const DEFAULT_SKIN = 'bac';
+export const DEFAULT_SKIN = 'affiche';
 
 // Un lien « ?habillage=affiche » choisit l'habillage et le retient sur l'appareil.
 export function savedSkin() {

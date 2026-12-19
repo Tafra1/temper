@@ -3,7 +3,7 @@ Usage : python3 tests/e2e/screenshot.py [habillage] [largeur]   (après `npx vit
 import json, subprocess, sys, time, urllib.parse, re, unicodedata
 from playwright.sync_api import sync_playwright
 
-SKIN = sys.argv[1] if len(sys.argv) > 1 else 'hifi'
+SKIN = sys.argv[1] if len(sys.argv) > 1 else 'affiche'
 WIDTH = int(sys.argv[2]) if len(sys.argv) > 2 else 430
 PORT = 4174
 T0 = time.time()
@@ -14,8 +14,11 @@ def slug(s):
 
 PALETTE = ['#b5523b', '#3b6fb5', '#5b8f4e', '#8a4fa3', '#c79a2e', '#2e8f8f', '#a34f6b']
 def cover(title):
-    color = PALETTE[sum(map(ord, title)) % len(PALETTE)]
-    svg = f"<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><rect width='300' height='300' fill='{color}'/><circle cx='150' cy='150' r='95' fill='rgba(0,0,0,.28)'/><circle cx='150' cy='150' r='16' fill='{color}'/></svg>"
+    h = sum(map(ord, title)); c1 = PALETTE[h % len(PALETTE)]; c2 = PALETTE[(h + 3) % len(PALETTE)]
+    svg = (f"<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'>"
+           f"<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#f6efe2'/><stop offset='.55' stop-color='{c1}'/><stop offset='1' stop-color='#1a1410'/></linearGradient></defs>"
+           f"<rect width='300' height='300' fill='url(#g)'/><circle cx='{90 + h % 120}' cy='{110 + h % 70}' r='62' fill='{c2}'/>"
+           f"<circle cx='{90 + h % 120}' cy='{98 + h % 70}' r='26' fill='#f1d9b8'/><rect x='0' y='236' width='300' height='22' fill='#111'/></svg>")
     return 'data:image/svg+xml,' + urllib.parse.quote(svg)
 
 def item(title, artist, dur=258000):
@@ -49,6 +52,15 @@ queue = {'items': [
     {'id': 'q2', 'key': 'let s groove|earth', 'title': "Let's Groove", 'artist': 'Earth, Wind & Fire', 'uri': 'spotify:track:b', 'image': cover("Let's Groove"), 'source': 'human', 'addedBy': 'Régie', 'bpm': 123, 'bpmSource': 'mesure'},
 ], 'streak': 0}
 
+def ctrack(t, a): return {'id': slug(t + a), 'uri': 'spotify:track:' + slug(t + a), 'title': t, 'artist': a, 'image': cover(t), 'key': slug(t) + '|' + slug(a), 'durationMs': 240000}
+carnet = {'loadedAt': 1, 'playlists': [
+    {'id': 'p1', 'name': 'No Spain', 'tracks': [ctrack('Chan Chan', 'Buena Vista Social Club'), ctrack('La Vida Es Un Carnaval', 'Celia Cruz'), ctrack('Quimbara', 'Celia Cruz, Johnny Pacheco'), ctrack('El Cuarto de Tula', 'Buena Vista Social Club')]},
+    {'id': 'p2', 'name': 'Le lycée', 'tracks': [ctrack("L'aventurier", 'Indochine')] * 1},
+    {'id': 'p3', 'name': 'Sidi Réveillon', 'tracks': [ctrack('Ya Rayah', 'Rachid Taha')]},
+    {'id': 'p4', 'name': 'Birthday éléphant blanc', 'tracks': [ctrack('Cola', 'CamelPhat, Elderbrook')]},
+    {'id': 'p5', 'name': 'Congiura di Tangeri', 'tracks': [ctrack('Sarà perché ti amo', 'Ricchi E Poveri')]},
+]}
+
 server = subprocess.Popen(['npx', 'vite', 'preview', '--port', str(PORT), '--strictPort'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     time.sleep(2.5)
@@ -59,6 +71,7 @@ try:
             localStorage.setItem('spotify_token', 't'); localStorage.setItem('spotify_refresh', 'r');
             localStorage.setItem('spotify_expires', String(Date.now() + 3600e3));
             localStorage.setItem('dq_skin', {json.dumps(SKIN)});
+            localStorage.setItem('dq_carnet_v1', {json.dumps(json.dumps(carnet))});
             if (!localStorage.getItem('dq_queue_v1')) localStorage.setItem('dq_queue_v1', {json.dumps(json.dumps(queue))});
         """)
         page = ctx.new_page()

@@ -96,7 +96,7 @@ export default function Carnet({ onAdd, playedKeys, say }) {
       )}
 
       {picker && (
-        <div data-carnet="picker" className="dq-card" style={{ ...card, marginBottom: 10 }}>
+        <div data-carnet="picker" className="dq-card dq-picker" style={{ ...card, marginBottom: 10 }}>
           {picker.status === 'loading' && <div style={{ color: C.dim, fontSize: 13 }}>Lecture de tes playlists sur Spotify…</div>}
           {picker.status === 'error' && <div style={{ color: C.red, fontSize: 13 }}>Spotify n’a pas donné accès aux playlists : {picker.error}. Si le message parle d’autorisation, déconnecte puis reconnecte Spotify (bas de page).</div>}
           {(picker.status === 'ready' || picker.status === 'fetching') && <>
@@ -122,7 +122,7 @@ export default function Carnet({ onAdd, playedKeys, say }) {
       )}
 
       {carnet && <>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div className="dq-chips" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
           {carnet.playlists.map(p => (
             <Btn key={p.id} tone={!needle && current?.id === p.id ? 'on' : 'plain'} onClick={() => { setActive(p.id); setShown(PAGE); setFilter(''); }} style={{ padding: '6px 10px', fontSize: 12 }}>
               {p.name} · {p.tracks.length}
@@ -137,7 +137,7 @@ export default function Carnet({ onAdd, playedKeys, say }) {
           {rows.slice(0, shown).map((t) => {
             const played = playedKeys.has(t.key);
             return (
-              <div key={t.key} data-carnet-row={t.title} style={{ ...row, padding: '9px 12px', borderBottom: `1px solid ${C.border}`, opacity: played ? 0.45 : 1 }}>
+              <div key={t.key} className="dq-crow" data-carnet-row={t.title} style={{ ...row, padding: '9px 12px', borderBottom: `1px solid ${C.border}`, opacity: played ? 0.45 : 1 }}>
                 <Cover src={t.image} size={36} />
                 <TrackLine track={t} sub={played ? 'déjà joué ce soir' : t.from} />
                 <Btn tone="accent" onClick={() => onAdd(t, 'end')} style={{ padding: '7px 9px', fontSize: 12 }}>À la suite</Btn>
@@ -147,7 +147,7 @@ export default function Carnet({ onAdd, playedKeys, say }) {
           })}
           {rows.length === 0 && <div style={{ padding: 12, fontSize: 13, color: C.dim }}>Aucun morceau.</div>}
         </div>
-        <div style={{ ...row, justifyContent: 'space-between', marginTop: 8, fontSize: 12, color: C.dim }}>
+        <div className="dq-count" style={{ ...row, justifyContent: 'space-between', marginTop: 8, fontSize: 12, color: C.dim }}>
           {rows.length > shown
             ? <Btn tone="ghost" onClick={() => setShown(n => n + PAGE)} style={{ padding: '6px 10px', fontSize: 12 }}>Afficher la suite ({rows.length - shown})</Btn>
             : <span>{rows.length} morceau{rows.length > 1 ? 'x' : ''}</span>}
