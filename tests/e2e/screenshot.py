@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 SKIN = sys.argv[1] if len(sys.argv) > 1 else 'affiche'
 WIDTH = int(sys.argv[2]) if len(sys.argv) > 2 else 430
 PORT = 4174
+REFUSAL = len(sys.argv) > 3 and sys.argv[3] == 'refus'
 T0 = time.time()
 
 def slug(s):
@@ -40,6 +41,7 @@ def handle(route, request):
     if url.path.endswith('/api/suggest'): return ok(SUGG)
     if 'accounts.spotify.com' in request.url: return ok({'access_token': 't', 'expires_in': 3600})
     if url.path.endswith('/currently-playing'):
+        if REFUSAL: return route.fulfill(status=403, content_type='text/plain', body='Check settings on https://developer.spotify.com/dashboard, the user may not be registered.')
         return ok({'item': item('Billie Jean', 'Michael Jackson', 294000), 'is_playing': True, 'progress_ms': 97000 + int((time.time() - T0) * 1000)})
     if url.path.endswith('/v1/search'):
         q = qs['q'][0]
@@ -79,11 +81,14 @@ try:
         page.route('https://api.spotify.com/**', handle)
         page.route('https://accounts.spotify.com/**', handle)
         page.goto(f'http://localhost:{PORT}/')
-        page.wait_for_selector('[data-slot=surprise]', timeout=15000)
-        page.get_by_role('button', name='Monter', exact=True).click()
-        page.wait_for_selector('[data-slot=surprise]', timeout=15000)
+        if REFUSAL:
+            page.wait_for_selector('[data-refusal=allowlist]', timeout=15000)
+        else:
+            page.wait_for_selector('[data-slot=surprise]', timeout=15000)
+            page.get_by_role('button', name='Monter', exact=True).click()
+            page.wait_for_selector('[data-slot=surprise]', timeout=15000)
         page.wait_for_timeout(600)
-        out = f'/tmp/regie-{SKIN}-{WIDTH}.png'
+        out = f"/tmp/regie-{SKIN}-{WIDTH}{'-refus' if REFUSAL else ''}.png"
         page.screenshot(path=out, full_page=True)
         print(out)
         browser.close()

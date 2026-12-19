@@ -4,6 +4,7 @@
 // demande la suite au cerveau, et ne confie à Spotify qu'un morceau à la fois, juste avant
 // la fin du précédent. Voir lib/queueCore.js pour les règles de la liste.
 
+import { diagnoseRefusal } from '../lib/spotifyAccess.js';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   redirectToSpotify, exchangeCode, clearTokens, getToken, hasSession,
@@ -21,7 +22,7 @@ import { C, SKINS, savedSkin, applySkin } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.9';
+const VERSION = '0.9.1';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
@@ -53,6 +54,7 @@ export default function Regie() {
   const [authed, setAuthed] = useState(hasSession);
   const [authError, setAuthError] = useState(null);
   const [playback, setPlayback] = useState(null);
+  const [refusal, setRefusal] = useState(null);       // pourquoi Spotify refuse ce compte : 'allowlist' | 'premium' | 'forbidden'
   const [idle, setIdle] = useState(false);            // connecté, mais rien ne joue sur Spotify
   const [queue, setQueue] = useState(loadQueue);
   const [intention, setIntention] = useState('STABLE');
@@ -99,6 +101,7 @@ export default function Regie() {
     const r = await addToQueue(token, item.uri);
     if (!r.ok) {
       commit(restoreHead(queueRef.current, item));
+      if (diagnoseRefusal(r.status, r.error) === 'premium') setRefusal('premium');
       say('error', `Spotify a refusé l'ajout à sa file : ${r.error}`);
       return false;
     }
@@ -116,9 +119,12 @@ export default function Regie() {
       const r = await getPlayback(token);
       if (!r.ok) {
         if (r.status === 401) { clearTokens(); setAuthed(false); return; }
-        if (r.status !== 0) say('error', `Spotify ne répond pas correctement : ${r.error}`);
+        const why = diagnoseRefusal(r.status, r.error);
+        if (why) setRefusal(why);
+        else if (r.status !== 0) say('error', `Spotify ne répond pas correctement : ${r.error}`);
         return;
       }
+      setRefusal(w => (w === 'premium' ? w : null));
       const prev = playbackRef.current;
       playbackRef.current = r.track;
       setPlayback(r.track);
@@ -289,7 +295,10 @@ export default function Regie() {
     if (!token) return;
     await ensureSent(token);
     const r = await skipNext(token);
-    if (!r.ok) say('error', `Spotify a refusé de passer au suivant : ${r.error}`);
+    if (!r.ok) {
+      if (diagnoseRefusal(r.status, r.error) === 'premium') setRefusal('premium');
+      say('error', `Spotify a refusé de passer au suivant : ${r.error}`);
+    }
     setTimeout(tick, 900);
   };
   const rollDice = () => {
@@ -302,7 +311,7 @@ export default function Regie() {
     setExcluded(prev => new Set([...prev, name]));
     say('info', `${name} : pas ce soir`);
   };
-  const disconnect = () => { clearTokens(); setAuthed(false); setPlayback(null); playbackRef.current = null; };
+  const disconnect = () => { clearTokens(); setAuthed(false); setRefusal(null); setPlayback(null); playbackRef.current = null; };
 
   // ── Affichage ────────────────────────────────────────────────────────────
   const page = { minHeight: '100vh', background: C.bg, color: C.text, fontFamily: "'Inter', system-ui, sans-serif", textAlign: 'left' };
@@ -342,6 +351,24 @@ export default function Regie() {
         <div className="dq-brand" style={{ fontSize: 15, letterSpacing: '0.2em' }}>Disquaire <span className="dq-role" style={{ color: C.dim, letterSpacing: '0.08em', fontSize: 11 }}>régie</span></div>
         <div className="dq-phase" style={{ fontSize: 11, color: C.dim }}><span className="dq-phase-name">{phase ? phase.label : 'hors soirée'}</span> <span className="dq-clock">{hhmm()}</span></div>
       </header>
+
+      {refusal && (
+        <div className="dq-alert" data-refusal={refusal} role="alert" style={{ marginTop: 16, padding: 14, border: `2px solid ${C.red}`, color: C.text, fontSize: 14, lineHeight: 1.45 }}>
+          {refusal === 'allowlist' && <>
+            <strong>Ce compte Spotify n’est pas encore invité.</strong>
+            <div style={{ marginTop: 6 }}>Disquaire est une application privée : Spotify n’y laisse entrer que les comptes que son propriétaire a inscrits. Envoie-lui le nom et l’adresse e-mail de ton compte Spotify. Une fois inscrit, cette page se débloque toute seule, sans rien réinstaller.</div>
+          </>}
+          {refusal === 'premium' && <>
+            <strong>Spotify refuse les commandes de ce compte.</strong>
+            <div style={{ marginTop: 6 }}>Pour envoyer un morceau ou passer au suivant, Spotify exige un abonnement Premium sur le compte connecté ici.</div>
+          </>}
+          {refusal === 'forbidden' && <>
+            <strong>Spotify refuse l’accès à ce compte.</strong>
+            <div style={{ marginTop: 6 }}>Déconnecte puis reconnecte Spotify. Si le refus persiste, préviens le propriétaire de l’application.</div>
+          </>}
+          <div style={{ marginTop: 10 }}><Btn tone="ghost" onClick={disconnect}>Changer de compte Spotify</Btn></div>
+        </div>
+      )}
 
       {/* En cours */}
       <Section name="now" title="En cours">

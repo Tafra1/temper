@@ -115,8 +115,11 @@ export function toTrack(item) {
   };
 }
 
+// Spotify répond en JSON, sauf pour certains refus (compte non autorisé) qui arrivent en texte brut.
 async function errorMessage(r) {
-  try { return (await r.json())?.error?.message ?? `HTTP ${r.status}`; } catch { return `HTTP ${r.status}`; }
+  let text = '';
+  try { text = await r.text(); } catch { return `HTTP ${r.status}`; }
+  try { return JSON.parse(text)?.error?.message ?? `HTTP ${r.status}`; } catch { return text.trim().slice(0, 200) || `HTTP ${r.status}`; }
 }
 
 // ── Lecture ─────────────────────────────────────────────────────────────────
