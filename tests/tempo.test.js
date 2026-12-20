@@ -177,7 +177,7 @@ test('tempo suspect : Deezer corrige GetSongBPM, sinon on ramène au tempo resse
   };
   assert.deepEqual(await lookupBpm('Danza Kuduro', 'Don Omar', 'k'), { bpm: 130, key: 'Am', source: 'Deezer', raw: 130 });
   assert.deepEqual(await lookupBpm('Chan Chan', 'Buena Vista Social Club', 'k'), { bpm: 83, key: 'Am', source: 'GetSongBPM', raw: 166 });
-  assert.equal(deezerCalls, 2);
+  assert.equal(deezerCalls, 3);                           // Chan Chan : recherche stricte, puis recherche libre, toutes deux vides
   assert.deepEqual(await lookupBpm('La Vida Es Un Carnaval', 'Celia Cruz', 'k'), { bpm: 103, key: 'Am', source: 'GetSongBPM', raw: 103 });
-  assert.equal(deezerCalls, 2, 'tempo plausible : Deezer n’est pas sollicité');
+  assert.equal(deezerCalls, 3, 'tempo plausible : Deezer n’est pas sollicité');
 });

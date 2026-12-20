@@ -5,6 +5,7 @@ import {
 } from '../lib/carteCore.js';
 import { parseMbArtist, parseMbFirstYear } from '../lib/artistFacts.js';
 import { clampBatch, runBatch, LIMITS } from '../lib/carteBatch.js';
+import { findTrackId } from '../lib/deezerMap.js';
 
 const carnet = { playlists: [
   { id: 'a', name: 'Raï', tracks: [
@@ -102,4 +103,21 @@ test('lot serveur : plafonds, voisins, tempo, et une panne ne casse rien', async
   const out = await runBatch(clampBatch({ artists: ['Khaled', 'Inconnu', 'Panne'], tracks: [{ title: 'Aïcha du test', artist: 'Khaled' }] }), { GETSONGBPM_KEY: 'k' });
   assert.deepEqual(out.artists, { Khaled: { id: 7, fans: 100, voisins: ['Cheb Mami', 'Faudel'] }, Inconnu: null, Panne: 'panne' });
   assert.deepEqual(out.tracks[0].facts, { bpm: 85, key: null, rank: 716040, gain: -12.2, edition: 2008 });   // 170 compté double → 85 ressenti
+});
+
+test('Deezer : la recherche libre rattrape un titre que la recherche stricte manque', async () => {
+  const queries = [];
+  globalThis.fetch = async (url) => {
+    const q = new URL(String(url)).searchParams.get('q');
+    queries.push(q);
+    const data = q.startsWith('artist:') ? [] : [
+      { id: 1, title: 'Aïcha (Live)', artist: { name: 'Autre Artiste' } },
+      { id: 2, title: "L'Aventurier (Remasterisé)", artist: { name: 'Indochine' } },
+    ];
+    return { ok: true, status: 200, json: async () => ({ data }) };
+  };
+  assert.equal(await findTrackId("L'aventurier - Remasterisé 2010", 'Indochine'), 2);
+  assert.deepEqual(queries, ['artist:"Indochine" track:"L\'aventurier"', "Indochine L'aventurier"]);
+  assert.equal(await findTrackId('Titre absent', 'Indochine'), null);         // bon artiste, mauvais titre : on ne prend pas au hasard
+  assert.equal(await findTrackId('', 'Indochine'), null);
 });
