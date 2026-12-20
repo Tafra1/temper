@@ -19,11 +19,12 @@ import {
 } from '../lib/queueCore.js';
 import { buildNote, phaseAt } from '../lib/arc.js';
 import { pickAuto } from '../lib/autopilot.js';
+import { logEvent, journalLines, clearJournal } from './journal.js';
 import { C, SKINS, savedSkin, applySkin } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.11';
+const VERSION = '0.12';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
@@ -87,6 +88,8 @@ export default function Regie() {
   const playbackRef = useRef(null);
   const busyRef = useRef(false);
   const codeUsed = useRef(false);
+  const intentionRef = useRef('STABLE');
+  const [journal, setJournal] = useState(null);       // null : fermé ; sinon les lignes affichées
   const anchorRef = useRef(null);                    // repère de tempo du passage « Stable » en cours (BPM), ou null
   const bpmMap = useRef(new Map());                  // clé du morceau → { bpm, source } (tempos connus ce soir)
 
@@ -150,6 +153,16 @@ export default function Regie() {
         recordPlayed(r.track.title, r.track.artist);
         const { queue: next, event } = onTrackStarted(queueRef.current, r.track.key);
         commit(next);
+        const item = event.item;
+        logEvent({
+          title: r.track.title, artist: r.track.artist, after: prev ? `${prev.title} — ${prev.artist}` : null,
+          origin: event.type === 'external' ? 'arrivé sans passer par Disquaire (Spotify ou un invité)'
+            : event.type === 'skip' ? 'proposition périmée, sautée aussitôt'
+              : item?.source === 'human' ? `choisi par ${item.addedBy ?? 'la régie'}` : `pilote automatique${item?.slot ? ` (${item.slot})` : ''}`,
+          intention: item?.source === 'auto' ? intentionRef.current : null,
+          bpm: item?.bpm ?? null, why: item?.why ?? null,
+          proposed: item?.proposed && item.proposed !== `${r.track.title} — ${r.track.artist}` ? item.proposed : null,
+        });
         if (event.type === 'skip') {
           // Proposition automatique devenue périmée (quelqu'un a changé de direction) : on la saute.
           await ensureSent(token);
@@ -195,6 +208,7 @@ export default function Regie() {
   const excludedKey = [...excluded].sort().join('|');
   // Signature de la demande en cours : le pilote ne pioche que dans des propositions calculées pour elle.
   const sig = [baseKey, intention, reroll, stay, excludedKey].join('#');
+  intentionRef.current = intention;
 
   useEffect(() => {
     if (!authed || !base) { setSugg({ status: 'idle', slots: [], error: null, baseKey: null, secours: false, tempo: null }); return undefined; }
@@ -216,7 +230,7 @@ export default function Regie() {
           if (found.failed) break;                              // recherche en panne : inutile d'insister
           if (found.track && !taken.has(found.track.key)) {
             taken.add(found.track.key);
-            const track = { ...found.track, why: cand.why ?? null, bpm: cand.bpm ?? null, bpmSource: cand.bpmSource ?? null, onTarget: cand.onTarget ?? null };
+            const track = { ...found.track, why: cand.why ?? null, bpm: cand.bpm ?? null, bpmSource: cand.bpmSource ?? null, onTarget: cand.onTarget ?? null, slot, proposed: `${cand.title} — ${cand.artist}` };
             if (track.bpm) bpmMap.current.set(track.key, { bpm: track.bpm, source: track.bpmSource });
             slots.push({ slot, track });
             break;
@@ -552,11 +566,22 @@ export default function Regie() {
         <div style={{ ...row, justifyContent: 'space-between' }}>
           <span>Disquaire · v{VERSION} · tempos : <a href="https://getsongbpm.com" target="_blank" rel="noreferrer" style={{ color: C.dim }}>GetSongBPM</a></span>
           <span>
+            <a onClick={() => setJournal(j => (j ? null : journalLines()))} data-journal="toggle" style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>journal</a>{' · '}
             <a onClick={newEvening} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>nouvelle soirée</a>{' · '}
             <a href="/?classique" style={{ color: C.dim }}>ancienne interface</a>{' · '}
             <a onClick={disconnect} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>déconnecter Spotify</a>
           </span>
         </div>
+              {journal && (
+          <div className="dq-journal" data-journal="panel" style={{ marginTop: 14, fontSize: 12, lineHeight: 1.5 }}>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <Btn tone="ghost" onClick={() => { navigator.clipboard?.writeText(journal.join('\n')).then(() => say('info', 'Journal copié.'), () => say('error', 'Copie impossible : sélectionne le texte à la main.')); }} style={{ padding: '6px 10px', fontSize: 12 }}>Copier le journal</Btn>
+              <Btn tone="ghost" onClick={() => { clearJournal(); setJournal([]); }} style={{ padding: '6px 10px', fontSize: 12 }}>Vider</Btn>
+            </div>
+            {journal.length === 0 && <div>Rien pour l’instant : le journal note chaque morceau qui démarre, et d’où il vient.</div>}
+            {journal.slice(0, 40).map((line, n) => <div key={n} style={{ padding: '4px 0', borderTop: `1px solid ${C.border}` }}>{line}</div>)}
+          </div>
+        )}
       </footer>
     </div></div>
   );

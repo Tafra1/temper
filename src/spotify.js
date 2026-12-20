@@ -1,6 +1,7 @@
 // src/spotify.js — connexion à Spotify (PKCE, sans secret) et appels à son API.
 // Utilisé par la régie (Regie.jsx). L'ancienne interface (App.jsx) garde ses propres copies.
 
+import { matchesProposal } from '../lib/matchCore.js';
 import { trackKey } from '../lib/suggestCore.js';
 
 const CLIENT_ID    = import.meta.env.VITE_SPOTIFY_CLIENT_ID;
@@ -181,7 +182,6 @@ export async function searchTracks(token, q, limit = 6) {
   }
 }
 
-const simple = s => (s || '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const lookupCache = new Map();   // clé du cerveau → { track, failed }
 
 /**
@@ -193,17 +193,12 @@ export async function lookupTrack(token, title, artist) {
   const cacheKey = trackKey(title, artist);
   if (lookupCache.has(cacheKey)) return lookupCache.get(cacheKey);
 
-  const wanted = simple(artist.split(/,|&|\sfeat/i)[0]);
-  const sameArtist = item => item.artists.some(a => {
-    const n = simple(a.name);
-    return n && wanted && (n === wanted || n.includes(wanted) || wanted.includes(n));
-  });
-
   let failed = false;
   let match = null;
   for (const [q, limit] of [[`track:${title} artist:${artist}`, 5], [`${title} ${artist}`, 8]]) {
     try {
-      match = (await searchRaw(token, q, limit)).find(sameArtist) ?? null;
+      // Le titre ET l'artiste doivent correspondre : sinon mieux vaut « introuvable » qu'un autre morceau.
+      match = (await searchRaw(token, q, limit)).find(item => matchesProposal(item, title, artist)) ?? null;
     } catch {
       failed = true;
     }
