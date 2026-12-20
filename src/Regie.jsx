@@ -23,7 +23,7 @@ import { C, SKINS, savedSkin, applySkin } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.10';
+const VERSION = '0.11';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;

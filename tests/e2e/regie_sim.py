@@ -87,6 +87,8 @@ PLAYLISTS = {
 spot = FakeSpotify()
 spot.registry[slug('Aïcha')] = ('Aïcha', 'Khaled')
 suggest_calls = []
+carte_calls = []
+mb_calls = []
 
 BPMS = {}                       # titre → tempo simulé
 
@@ -116,6 +118,22 @@ def handle(route, request):
     ok = lambda data, status=200: route.fulfill(status=status, content_type='application/json', body=json.dumps(data))
     if path.path.endswith('/api/suggest'):
         return ok(fake_suggest(json.loads(request.post_data)))
+    if path.path.endswith('/api/carte'):
+        body = json.loads(request.post_data)
+        carte_calls.append(body)
+        return ok({
+            'artists': {a: {'id': 1, 'fans': 10, 'voisins': [f'Voisin de {a}', 'Autre voisin']} for a in body.get('artists', [])},
+            'tracks': [{**t, 'facts': {'bpm': 104, 'key': 'Am', 'rank': 650000, 'gain': -10, 'edition': 2005}} for t in body.get('tracks', [])],
+            'mbArtists': {},
+        })
+    if 'musicbrainz.org' in url:
+        mb_calls.append(url)
+        q = qs['query'][0]
+        if '/recording' in path.path:
+            return ok({'recordings': [{'first-release-date': '2003-09-09'}, {'first-release-date': '2011'}]})
+        name = re.search(r'artist:"(.+)"', q).group(1)
+        return ok({'artists': [{'id': 'm1', 'name': name, 'type': 'Group', 'country': 'US', 'area': {'name': 'United States'},
+                                'life-span': {'begin': '1992'}, 'tags': [{'name': 'hip hop', 'count': 9}, {'name': 'funk', 'count': 4}]}]})
     if 'accounts.spotify.com' in url:
         return ok({'access_token': 't', 'expires_in': 3600})
     if path.path.endswith('/me/player/currently-playing'):
@@ -174,12 +192,15 @@ try:
             localStorage.setItem('spotify_token', 't'); localStorage.setItem('spotify_refresh', 'r');
             localStorage.setItem('spotify_expires', String(Date.now() + 3600e3));
             localStorage.setItem('dq_send_window_ms', '{WINDOW}');
+            localStorage.setItem('dq_mb_interval_ms', '25');
         """)
         page = ctx.new_page()
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
         page.route('**/api/suggest', handle)
+        page.route('**/api/carte', handle)
+        page.route('https://musicbrainz.org/**', handle)
         page.route('https://api.spotify.com/**', handle)
         page.route('https://accounts.spotify.com/**', handle)
         spot.play(('Billie Jean', 'Michael Jackson'))     # le chronomètre démarre avec la page
@@ -212,6 +233,16 @@ try:
         page.get_by_role('button', name=re.compile('^Le lycée')).click()
         lycee = page.eval_on_selector_all('[data-carnet-row]', 'els => els.map(e => e.dataset.carnetRow)')
         check(lycee == ['Around the World', 'Hey Ya!', 'Seven Nation Army'], 'on feuillette une playlist')
+        hey_line = lambda: page.get_attribute('[data-carnet-row="Hey Ya!"]', 'data-fiche-line') or ''
+        check(wait_for(lambda: 'hip hop, funk' in hey_line() and '104 BPM' in hey_line() and '2003' in hey_line(), 40, 'fiche'),
+              f'la fiche d’un morceau du carnet se remplit toute seule ({hey_line()})')
+        check('États-Unis' in hey_line(), 'le pays est écrit en français')
+        page.locator('[data-carnet-row="Hey Ya!"] [role=button]').click()
+        fiche = page.inner_text('[data-fiche="Hey Ya!"]')
+        check('Voisin de OutKast' in fiche and 'tonalité Am' in fiche and '7 sur 10' in fiche, 'la fiche dépliée donne voisins, tonalité et popularité')
+        page.locator('[data-carnet-row="Hey Ya!"] [role=button]').click()
+        check(all(len(c.get('artists', [])) <= 8 and len(c.get('tracks', [])) <= 6 for c in carte_calls), 'les fiches sont demandées au serveur par petits lots')
+        check(not any('note' in c or 'played' in c for c in carte_calls), 'aucune de ces demandes ne passe par le cerveau')
         page.fill('[data-carnet=filter]', 'daft')
         page.wait_for_timeout(200)
         found = page.eval_on_selector_all('[data-carnet-row]', 'els => els.map(e => e.dataset.carnetRow)')

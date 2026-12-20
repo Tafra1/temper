@@ -1,11 +1,13 @@
 // src/Carnet.jsx — le carnet de la soirée : tes playlists Spotify, à feuilleter pour choisir.
 // L'application les lit directement sur Spotify et les garde dans ce navigateur.
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { getToken } from './spotify.js';
 import {
   loadCarnet, saveCarnet, clearCarnet, fetchCarnet, listMyPlaylists, isWanted, carnetSize,
 } from './carnet.js';
+import { loadCarte, saveCarte, completeCarte, regionName } from './carte.js';
+import { carnetTracks, progress, ficheOf, ficheLine, popularity } from '../lib/carteCore.js';
 import { C } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 
@@ -18,6 +20,32 @@ export default function Carnet({ onAdd, playedKeys, say }) {
   const [active, setActive] = useState(null);          // id de la playlist affichée
   const [filter, setFilter] = useState('');
   const [shown, setShown] = useState(PAGE);
+  const [carte, setCarte] = useState(loadCarte);       // ce qu'on sait de chaque artiste et de chaque titre
+  const [carteState, setCarteState] = useState({ running: false, mb: 'direct', erreurs: 0 });
+  const [open, setOpen] = useState(null);              // clé du morceau dont la fiche est dépliée
+  const [round, setRound] = useState(0);               // « relancer » : un nouveau tour de complétion
+  const carteRef = useRef(carte);
+
+  // ── Compléter la carte en tâche de fond, dès qu'un carnet est là ──────────
+  const allTracks = useMemo(() => carnetTracks(carnet), [carnet]);
+  useEffect(() => {
+    if (!allTracks.length || progress(carteRef.current, allTracks).done) return undefined;
+    const controller = new AbortController();
+    let dirty = false;
+    const flush = () => { if (dirty) { dirty = false; saveCarte(carteRef.current); setCarte(carteRef.current); } };
+    const timer = setInterval(flush, 1500);
+    setCarteState(s => ({ ...s, running: true }));
+    completeCarte({
+      tracks: allTracks,
+      getCarte: () => carteRef.current,
+      apply: (fn) => { carteRef.current = fn(carteRef.current); dirty = true; },
+      getToken,
+      signal: controller.signal,
+      onState: st => setCarteState(s => ({ ...s, ...st })),
+    }).catch(() => {}).finally(() => { flush(); if (!controller.signal.aborted) setCarteState(s => ({ ...s, running: false })); });
+    return () => { controller.abort(); clearInterval(timer); flush(); };
+  }, [allTracks, round]);
+  const prog = useMemo(() => progress(carte, allTracks), [carte, allTracks]);
 
   const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 12, padding: 12 };
   const row = { display: 'flex', alignItems: 'center', gap: 10 };
@@ -133,15 +161,45 @@ export default function Carnet({ onAdd, playedKeys, say }) {
           className="dq-input" data-carnet="filter" value={filter} onChange={e => { setFilter(e.target.value); setShown(PAGE); }} placeholder="Filtrer dans tout le carnet…"
           style={{ width: '100%', boxSizing: 'border-box', background: C.surface, color: C.text, border: `1px solid ${C.border}`, borderRadius: 10, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', outline: 'none', marginBottom: 8 }}
         />
+        <div className="dq-carte-etat" data-carte={prog.done ? 'complete' : carteState.running ? 'en-cours' : 'incomplete'} style={{ fontSize: 12, color: C.dim, marginBottom: 8, lineHeight: 1.5 }}>
+          {prog.done
+            ? <>Fiches complètes pour {prog.tracks.total} morceaux. Touche un titre pour voir la sienne.</>
+            : <>Fiches {carteState.running ? 'en cours' : 'incomplètes'} : voisins {prog.artists.voisins}/{prog.artists.total} artistes, styles {prog.artists.styles}/{prog.artists.total}, tempos {prog.tracks.facts}/{prog.tracks.total} titres, années {prog.tracks.years}/{prog.tracks.total}.
+              {carteState.mb === 'serveur' && ' Styles demandés par le serveur, plus lentement.'}
+              {carteState.mb === 'arrêt' && ' La base des styles ne répond pas pour l’instant.'}
+              {!carteState.running && <> <a onClick={() => setRound(n => n + 1)} style={{ cursor: 'pointer', textDecoration: 'underline' }}>relancer</a></>}</>}
+        </div>
         <div className="dq-card" style={{ ...card, padding: 0 }}>
           {rows.slice(0, shown).map((t) => {
             const played = playedKeys.has(t.key);
+            const fiche = ficheOf(carte, t);
+            const line = ficheLine(fiche, regionName);
+            const isOpen = open === t.key;
+            const pop = popularity(fiche.rank);
             return (
-              <div key={t.key} className="dq-crow" data-carnet-row={t.title} style={{ ...row, padding: '9px 12px', borderBottom: `1px solid ${C.border}`, opacity: played ? 0.45 : 1 }}>
-                <Cover src={t.image} size={36} />
-                <TrackLine track={t} sub={played ? 'déjà joué ce soir' : t.from} />
-                <Btn tone="accent" onClick={() => onAdd(t, 'end')} style={{ padding: '7px 9px', fontSize: 12 }}>À la suite</Btn>
-                <Btn onClick={() => onAdd(t, 'next')} style={{ padding: '7px 9px', fontSize: 12 }}>Juste après</Btn>
+              <div key={t.key} className="dq-crow-wrap" style={{ borderBottom: `1px solid ${C.border}`, opacity: played ? 0.45 : 1 }}>
+                <div className="dq-crow" data-carnet-row={t.title} data-fiche-line={line} style={{ ...row, padding: '9px 12px' }}>
+                  <Cover src={t.image} size={36} />
+                  <div role="button" tabIndex={0} aria-expanded={isOpen} title="Voir la fiche du morceau"
+                    onClick={() => setOpen(isOpen ? null : t.key)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(isOpen ? null : t.key); } }}
+                    style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
+                    <TrackLine track={t} sub={[played ? 'déjà joué ce soir' : t.from, line].filter(Boolean).join(' · ') || null} />
+                  </div>
+                  <Btn tone="accent" onClick={() => onAdd(t, 'end')} style={{ padding: '7px 9px', fontSize: 12 }}>À la suite</Btn>
+                  <Btn onClick={() => onAdd(t, 'next')} style={{ padding: '7px 9px', fontSize: 12 }}>Juste après</Btn>
+                </div>
+                {isOpen && (
+                  <dl className="dq-fiche" data-fiche={t.title} style={{ margin: 0, padding: '2px 12px 12px 58px', fontSize: 12, color: C.dim, lineHeight: 1.6 }}>
+                    {!fiche.known && <div>{carteState.running ? 'Fiche en cours de constitution.' : 'Aucune source ne connaît encore ce morceau.'}</div>}
+                    {fiche.tags.length > 0 && <div><dt>Style</dt><dd>{fiche.tags.join(', ')}</dd></div>}
+                    {(fiche.country || fiche.area) && <div><dt>Origine</dt><dd>{fiche.country ? regionName(fiche.country) : fiche.area}{fiche.begin ? ` · ${fiche.type === 'Person' ? 'né en' : 'depuis'} ${fiche.begin}` : ''}</dd></div>}
+                    {fiche.year && <div><dt>Parution</dt><dd>{fiche.yearIsEdition ? `vers ${fiche.year} (année de l’édition, pas forcément de la chanson)` : fiche.year}</dd></div>}
+                    {fiche.bpm && <div><dt>Tempo</dt><dd>{fiche.bpm} BPM{fiche.key ? ` · tonalité ${fiche.key}` : ''}</dd></div>}
+                    {pop && <div><dt>Popularité</dt><dd>{pop} sur 10</dd></div>}
+                    {fiche.voisins.length > 0 && <div><dt>Voisins</dt><dd>{fiche.voisins.slice(0, 6).join(', ')}</dd></div>}
+                  </dl>
+                )}
               </div>
             );
           })}

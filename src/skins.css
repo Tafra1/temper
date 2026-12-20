@@ -137,7 +137,11 @@ html:has(.skin-affiche), body:has(.skin-affiche) { background: #f2b705; }
 .skin-affiche .dq-chips .dq-btn { font-size: 15px !important; padding: 5px 9px !important; background: transparent !important; color: #111 !important; }
 .skin-affiche .dq-chips .dq-btn.is-on { background: #111 !important; color: #f2b705 !important; }
 .skin-affiche .dq-chips .dq-btn.is-on::before { content: none; }
-.skin-affiche .dq-crow { border-bottom: 1px solid #111 !important; padding: 7px 0 !important; }
+.skin-affiche .dq-crow-wrap { border-bottom: 1px solid #111 !important; }
+.skin-affiche .dq-crow { padding: 7px 0 !important; }
+.skin-affiche .dq-carte-etat { font-size: 15px !important; color: #3d3005 !important; }
+.skin-affiche .dq-fiche { padding: 0 0 10px 46px !important; font-size: 16px !important; color: #111 !important; line-height: 1.3 !important; }
+.skin-affiche .dq-fiche dt { color: #c81d0c; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; font-size: 13px; }
 .skin-affiche .dq-crow .dq-title { font-size: 19px !important; }
 .skin-affiche .dq-crow .dq-artist { font-size: 15px !important; }
 .skin-affiche .dq-crow .dq-btn, .skin-affiche .dq-result .dq-btn { font-size: 14px !important; padding: 7px 8px !important; white-space: nowrap; }
@@ -191,3 +195,8 @@ html:has(.skin-affiche), body:has(.skin-affiche) { background: #f2b705; }
   .skin-affiche .dq-title { font-size: 26px !important; }
   .skin-affiche .dq-artist { font-size: 19px !important; }
 }
+
+/* ── Fiche d'un morceau (tous habillages) ── */
+.dq-fiche > div { display: flex; gap: 8px; }
+.dq-fiche dt { flex: 0 0 84px; margin: 0; }
+.dq-fiche dd { margin: 0; flex: 1; min-width: 0; }

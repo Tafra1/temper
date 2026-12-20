@@ -63,6 +63,17 @@ carnet = {'loadedAt': 1, 'playlists': [
     {'id': 'p5', 'name': 'Congiura di Tangeri', 'tracks': [ctrack('Sarà perché ti amo', 'Ricchi E Poveri')]},
 ]}
 
+carte = {'v': 1, 'artists': {
+    'buena vista social club': {'name': 'Buena Vista Social Club', 'dz': {'id': 1, 'fans': 1, 'voisins': ['Compay Segundo', 'Rubén González', 'Ibrahím Ferrer', 'Omara Portuondo', 'Eliades Ochoa']},
+                                'mb': {'type': 'Group', 'country': 'CU', 'area': 'Cuba', 'begin': '1996', 'tags': ['son cubano', 'latin', 'bolero']}},
+    'celia cruz': {'name': 'Celia Cruz', 'dz': {'id': 2, 'fans': 1, 'voisins': ['Willie Colón', 'Tito Puente', 'Johnny Pacheco']},
+                   'mb': {'type': 'Person', 'country': 'CU', 'area': 'Cuba', 'begin': '1925-10-21', 'tags': ['salsa', 'latin']}},
+}, 'tracks': {
+    slug('Chan Chan') + '|' + slug('Buena Vista Social Club'): {'facts': {'bpm': 83, 'key': 'Dm', 'rank': 833146, 'gain': -14.4, 'edition': 1997}, 'year': 1997},
+    slug('La Vida Es Un Carnaval') + '|' + slug('Celia Cruz'): {'facts': {'bpm': 104, 'key': None, 'rank': 706975, 'gain': -13, 'edition': 2017}, 'year': 1998},
+    slug('Quimbara') + '|' + slug('Celia Cruz, Johnny Pacheco'): {'facts': {'bpm': None, 'key': None, 'rank': 500000, 'gain': -10, 'edition': 2003}},
+}}
+
 server = subprocess.Popen(['npx', 'vite', 'preview', '--port', str(PORT), '--strictPort'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     time.sleep(2.5)
@@ -74,6 +85,7 @@ try:
             localStorage.setItem('spotify_expires', String(Date.now() + 3600e3));
             localStorage.setItem('dq_skin', {json.dumps(SKIN)});
             localStorage.setItem('dq_carnet_v1', {json.dumps(json.dumps(carnet))});
+            localStorage.setItem('dq_carte_v1', {json.dumps(json.dumps(carte))});
             if (!localStorage.getItem('dq_queue_v1')) localStorage.setItem('dq_queue_v1', {json.dumps(json.dumps(queue))});
         """)
         page = ctx.new_page()
@@ -87,6 +99,8 @@ try:
             page.wait_for_selector('[data-slot=surprise]', timeout=15000)
             page.get_by_role('button', name='Monter', exact=True).click()
             page.wait_for_selector('[data-slot=surprise]', timeout=15000)
+        if not REFUSAL:
+            page.locator('[data-carnet-row="Chan Chan"] [role=button]').click()
         page.wait_for_timeout(600)
         out = f"/tmp/regie-{SKIN}-{WIDTH}{'-refus' if REFUSAL else ''}.png"
         page.screenshot(path=out, full_page=True)

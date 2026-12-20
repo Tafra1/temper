@@ -15,6 +15,7 @@ import { suggest } from '../lib/pipeline.js';
 import { getsongBpm, deezerBpm } from '../lib/bpmLookup.js';
 import { findArtist, relatedArtists, artistGenres, trackFacts } from '../lib/deezerMap.js';
 import { mbArtist, mbFirstYear, wikidataFacts, pause } from '../lib/artistFacts.js';
+import { clampBatch, runBatch } from '../lib/carteBatch.js';
 
 export const config = { maxDuration: 30 };
 
@@ -65,6 +66,20 @@ export default async function handler(req, res) {
     }
     const body = { ok: true, source: 'Deezer', artistes: rows };
     cache.set('voisins', { at: Date.now(), body });
+    return res.status(200).json(body);
+  }
+
+  // GET /api/health?carte=1 : le lot de fiches que sert /api/carte, sur une demande fixe.
+  if (req.query?.carte) {
+    const hit = cache.get('carte');
+    if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
+    const started = Date.now();
+    const out = await runBatch(clampBatch({
+      artists: ['Khaled', 'CamelPhat', 'Khruangbin', 'Indochine', 'Celia Cruz', 'Nass El Ghiwane'],
+      tracks: [{ title: 'Aïcha', artist: 'Khaled' }, { title: 'Chan Chan', artist: 'Buena Vista Social Club' }, { title: "L'aventurier", artist: 'Indochine' }, { title: 'Cola', artist: 'CamelPhat, Elderbrook' }],
+    }));
+    const body = { ok: true, ms: Date.now() - started, ...out };
+    cache.set('carte', { at: Date.now(), body });
     return res.status(200).json(body);
   }
 
