@@ -13,6 +13,7 @@ import { clampContext } from '../lib/suggestCore.js';
 import { DEFAULT_MODEL } from '../lib/claudeClient.js';
 import { suggest } from '../lib/pipeline.js';
 import { getsongBpm, deezerBpm } from '../lib/bpmLookup.js';
+import { findArtist, relatedArtists, artistGenres } from '../lib/deezerMap.js';
 
 export const config = { maxDuration: 30 };
 
@@ -38,11 +39,33 @@ const PROBE = [
   ['Désenchantée', 'Mylène Farmer'], ["L'aventurier", 'Indochine'], ['Hips Don\'t Lie', 'Shakira'], ['Time (You and I)', 'Khruangbin'],
 ];
 
+// Artistes de sondage pour la carte des voisinages (?voisins=1) : des univers volontairement éloignés.
+const ARTISTS = ['Khaled', 'Rachid Taha', 'Cheb Mami', 'Nass El Ghiwane', 'Umm Kulthum', 'Buena Vista Social Club', 'Celia Cruz',
+  'Indochine', 'Mylène Farmer', 'Daft Punk', 'Michael Jackson', 'Ricchi E Poveri', 'CamelPhat', 'Khruangbin'];
+
 const TTL_MS = 10 * 60 * 1000;
 const cache = new Map(); // scénario → { at, body }
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
+
+  // GET /api/health?voisins=1 : pour une liste fixe d'artistes, leurs voisins et leurs genres selon Deezer.
+  if (req.query?.voisins) {
+    const hit = cache.get('voisins');
+    if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
+    const rows = [];
+    for (let i = 0; i < ARTISTS.length; i += 4) {          // par petits paquets : Deezer limite le débit
+      rows.push(...await Promise.all(ARTISTS.slice(i, i + 4).map(async (name) => {
+        const artist = await findArtist(name);
+        if (!artist) return { artiste: name, trouve: artist === undefined ? 'panne' : false };
+        const [voisins, genres] = await Promise.all([relatedArtists(artist.id, 8), artistGenres(artist.id)]);
+        return { artiste: name, trouve: artist.name, genres: genres ?? 'panne', voisins: voisins ? voisins.map(v => v.name) : 'panne' };
+      })));
+    }
+    const body = { ok: true, source: 'Deezer', artistes: rows };
+    cache.set('voisins', { at: Date.now(), body });
+    return res.status(200).json(body);
+  }
 
   // GET /api/health?tempo=1 : compare les deux sources de tempo sur une liste fixe de titres.
   if (req.query?.tempo) {
