@@ -71,11 +71,13 @@ export default async function handler(req, res) {
   // GET /api/health?fiches=1 : ce que MusicBrainz et Wikidata savent d'une liste fixe d'artistes.
   if (req.query?.fiches) {
     const page = Math.max(1, parseInt(req.query.fiches, 10) || 1);
-    const names = ARTISTS.slice((page - 1) * 5, page * 5);
+    const names = ARTISTS.slice((page - 1) * 3, page * 3);
+    const started = Date.now();
     const hit = cache.get(`fiches${page}`);
     if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
     const mb = [];
-    for (const name of names) { mb.push(await mbArtist(name)); await pause(1050); }     // MusicBrainz : un appel par seconde
+    for (const [i, name] of names.entries()) { if (i) await pause(1050); mb.push(await mbArtist(name)); }   // MusicBrainz : un appel par seconde
+    const msMb = Date.now() - started;
     const wd = await wikidataFacts(mb.filter(Boolean).map(a => a.mbid));
     const rows = names.map((name, i) => {
       const a = mb[i];
@@ -83,7 +85,7 @@ export default async function handler(req, res) {
       const w = wd === undefined ? 'panne' : wd[a.mbid] ?? null;
       return { artiste: name, type: a.type, pays: a.country, lieu: a.area, debut: a.begin, etiquettes: a.tags, wikidata: w };
     });
-    const body = { ok: true, sources: ['MusicBrainz', 'Wikidata'], artistes: rows };
+    const body = { ok: true, sources: ['MusicBrainz', 'Wikidata'], msMusicBrainz: msMb, msTotal: Date.now() - started, artistes: rows };
     cache.set(`fiches${page}`, { at: Date.now(), body });
     return res.status(200).json(body);
   }
