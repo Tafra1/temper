@@ -10,7 +10,7 @@ import {
   redirectToSpotify, exchangeCode, clearTokens, getToken, hasSession,
   getPlayback, addToQueue, skipNext, searchTracks, lookupTrack,
 } from './spotify.js';
-import { recordPlayed, getPlayed, fetchSuggestions } from './brain.js';
+import { recordPlayed, getPlayed, fetchSuggestions, resetMemory, EVENING_MS } from './brain.js';
 import { findTrack, getSuggestions as catalogueSuggestions } from './engine.js';
 import { SLOTS, INTENTIONS, trackKey } from '../lib/suggestCore.js';
 import {
@@ -18,15 +18,29 @@ import {
   onTrackStarted, humanTail, autoItem, hasValidPending, needsAutoFill,
 } from '../lib/queueCore.js';
 import { buildNote, phaseAt } from '../lib/arc.js';
+import { pickAuto } from '../lib/autopilot.js';
 import { C, SKINS, savedSkin, applySkin } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.9.1';
+const VERSION = '0.10';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
 const STORAGE_KEY = 'dq_queue_v1';
+const EXCLUDED_KEY = 'dq_excluded_v1';
+
+// Les artistes « pas ce soir » valent pour la soirée : ils survivent à un rechargement, pas au lendemain.
+function loadExcluded() {
+  try {
+    const r = JSON.parse(localStorage.getItem(EXCLUDED_KEY));
+    if (r && Date.now() - r.at < EVENING_MS && Array.isArray(r.names)) return new Set(r.names.filter(n => typeof n === 'string'));
+  } catch { /* illisible : on repart de zéro */ }
+  return new Set();
+}
+function saveExcluded(set) {
+  try { localStorage.setItem(EXCLUDED_KEY, JSON.stringify({ at: Date.now(), names: [...set] })); } catch { /* stockage indisponible */ }
+}
 
 const SLOT_META = {
   confort:    { label: 'Confort',    color: '#c87a30' },
@@ -61,7 +75,7 @@ export default function Regie() {
   const [autopilot, setAutopilot] = useState(true);
   const [stay, setStay] = useState(false);
   const [reroll, setReroll] = useState(0);
-  const [excluded, setExcluded] = useState(() => new Set());
+  const [excluded, setExcluded] = useState(loadExcluded);
   const [sugg, setSugg] = useState({ status: 'idle', slots: [], error: null, baseKey: null, secours: false, tempo: null });
   const [notice, setNotice] = useState(null);
   const [query, setQuery] = useState('');
@@ -73,6 +87,7 @@ export default function Regie() {
   const playbackRef = useRef(null);
   const busyRef = useRef(false);
   const codeUsed = useRef(false);
+  const anchorRef = useRef(null);                    // repère de tempo du passage « Stable » en cours (BPM), ou null
   const bpmMap = useRef(new Map());                  // clé du morceau → { bpm, source } (tempos connus ce soir)
 
   const commit = useCallback((q) => { queueRef.current = q; setQueue(q); saveQueue(q); }, []);
@@ -178,6 +193,8 @@ export default function Regie() {
   const baseHuman = tail ? true : pendingLast ? pendingLast.source === 'human' : queue.streak === 0;
   const baseStreak = baseHuman ? 0 : pendingLast ? queue.streak + 1 : queue.streak;
   const excludedKey = [...excluded].sort().join('|');
+  // Signature de la demande en cours : le pilote ne pioche que dans des propositions calculées pour elle.
+  const sig = [baseKey, intention, reroll, stay, excludedKey].join('#');
 
   useEffect(() => {
     if (!authed || !base) { setSugg({ status: 'idle', slots: [], error: null, baseKey: null, secours: false, tempo: null }); return undefined; }
@@ -221,13 +238,19 @@ export default function Regie() {
           intention,
           excludedArtists: [...excluded],
           upcoming: [...q.pending.filter(i => !i.stale), ...q.items.filter(i => i.source === 'human')],
-          note: buildNote({ now: hhmm(), streak: baseStreak, humanLed: true, stay }),
+          note: buildNote({ now: hhmm(), streak: baseStreak, humanLed: true, stay, intention }),
+          // En Stable, on vise le tempo du moment où l'on s'y est mis, pas celui du dernier morceau :
+          // sinon la fourchette se déplace à chaque titre et le tempo dérive. Un choix humain refait le repère.
+          anchorBpm: intention === 'STABLE' && !baseHuman ? anchorRef.current : null,
           signal: controller.signal,
         });
+        if (intention !== 'STABLE') anchorRef.current = null;
+        else if (baseHuman) anchorRef.current = result.tempo?.current ?? null;
+        else if (anchorRef.current == null) anchorRef.current = result.tempo?.current ?? null;
         if (result.tempo?.current) bpmMap.current.set(baseKey, { bpm: result.tempo.current, source: 'mesure' });
         const slots = await resolve(token, result);
         if (cancelled) return;
-        setSugg({ status: slots.length ? 'ok' : 'empty', slots, error: null, baseKey, secours: false, tempo: result.tempo ?? null });
+        setSugg({ status: slots.length ? 'ok' : 'empty', slots, error: null, baseKey, sig, secours: false, tempo: result.tempo ?? null });
       } catch (e) {
         if (cancelled || e?.name === 'AbortError') return;
         // Mode secours : le catalogue local d'avril, si le cerveau ne répond pas.
@@ -242,7 +265,7 @@ export default function Regie() {
           }
         } catch { /* le secours a échoué lui aussi */ }
         if (cancelled) return;
-        setSugg({ status: slots.length ? 'ok' : 'error', slots, error: e?.message ?? 'erreur', baseKey, secours: true, tempo: null });
+        setSugg({ status: slots.length ? 'ok' : 'error', slots, error: e?.message ?? 'erreur', baseKey, sig, secours: true, tempo: null });
       }
     }, 500);
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
@@ -256,15 +279,14 @@ export default function Regie() {
       if (autoItem(q)) commit(setAuto(q, null));
       return;
     }
-    if (!playback || sugg.status !== 'ok' || sugg.baseKey !== playback.key) return;
+    // Après un changement d'intention, un « rebattre les dés » ou un artiste écarté, les anciennes
+    // propositions restent affichées le temps du calcul : le pilote attend les nouvelles.
+    if (!playback || sugg.status !== 'ok' || sugg.baseKey !== playback.key || sugg.sig !== sig) return;
     if (!needsAutoFill(q)) return;
-    const order = intention === 'SURPRENDRE' ? ['surprise', 'decouverte', 'confort']
-      : Math.random() < 0.6 ? ['confort', 'decouverte', 'surprise'] : ['decouverte', 'confort', 'surprise'];
-    const options = order.map(slot => sugg.slots.find(s => s.slot === slot)).filter(Boolean);
-    // À tempo égal de préférence, on prend d'abord une proposition qui respecte la fourchette.
-    const pick = options.find(o => o.track.onTarget !== false) ?? options[0];
+    // Dans la fourchette de tempo d'abord ; à défaut, la plus proche. Voir lib/autopilot.js.
+    const pick = pickAuto(sugg.slots, intention, sugg.tempo?.window ?? null);
     if (pick) commit(setAuto(q, pick.track));
-  }, [autopilot, playback, sugg, queue, intention, commit]);
+  }, [autopilot, playback, sugg, queue, intention, sig, commit]);
 
   // ── Recherche libre ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -308,8 +330,28 @@ export default function Regie() {
   };
   const exclude = (artist) => {
     const name = artist.split(',')[0].trim();
-    setExcluded(prev => new Set([...prev, name]));
+    setExcluded(prev => { const next = new Set([...prev, name]); saveExcluded(next); return next; });
+    const q = queueRef.current;
+    if (autoItem(q)) commit(setAuto(q, null));        // la suite prévue est recalculée sans cet artiste
     say('info', `${name} : pas ce soir`);
+  };
+  // Changer d'intention refait le repère de tempo et écarte la suite automatique déjà prévue :
+  // elle avait été choisie pour l'intention précédente.
+  const chooseIntention = (i) => {
+    anchorRef.current = null;
+    const q = queueRef.current;
+    if (i !== intention && autoItem(q)) commit(setAuto(q, null));
+    setIntention(i);
+  };
+  const newEvening = () => {
+    if (!window.confirm('Commencer une nouvelle soirée ? Disquaire oubliera ce qui a été joué et les artistes écartés.')) return;
+    resetMemory();
+    anchorRef.current = null;
+    const none = new Set();
+    saveExcluded(none);
+    setExcluded(none);
+    setReroll(n => n + 1);
+    say('info', 'Nouvelle soirée : la mémoire est vide.');
   };
   const disconnect = () => { clearTokens(); setAuthed(false); setRefusal(null); setPlayback(null); playbackRef.current = null; };
 
@@ -434,13 +476,13 @@ export default function Regie() {
       >
         <div className="dq-intentions" style={{ ...row, marginBottom: 10 }}>
           {INTENTIONS.map(i => (
-            <Btn key={i} tone={intention === i ? 'on' : 'plain'} onClick={() => setIntention(i)} style={{ flex: 1, padding: '8px 4px', fontSize: 12 }}>{INTENTION_LABELS[i]}</Btn>
+            <Btn key={i} tone={intention === i ? 'on' : 'plain'} onClick={() => chooseIntention(i)} style={{ flex: 1, padding: '8px 4px', fontSize: 12 }}>{INTENTION_LABELS[i]}</Btn>
           ))}
         </div>
-        <div className="dq-tempo" data-tempo={baseBpm ?? ''} data-window={tempo?.window ? `${tempo.window.min}-${tempo.window.max}` : ''} style={{ fontSize: 12, color: C.dim, marginBottom: 10, lineHeight: 1.6 }}>
+        <div className="dq-tempo" data-tempo={baseBpm ?? ''} data-anchor={tempo?.anchor ?? ''} data-window={tempo?.window ? `${tempo.window.min}-${tempo.window.max}` : ''} style={{ fontSize: 12, color: C.dim, marginBottom: 10, lineHeight: 1.6 }}>
           {trail.some(Boolean) && <div>Tempo de la soirée : {trail.map(b => b ?? '?').join(' → ')} BPM</div>}
           {sugg.status === 'ok' && !sugg.secours && (baseBpm
-            ? <div>Point de départ : {baseBpm} BPM{tempo.key ? ` (${tempo.key})` : ''}{tempo.window
+            ? <div>Point de départ : {baseBpm} BPM{tempo.key ? ` (${tempo.key})` : ''}{tempo.anchor && tempo.anchor !== baseBpm ? ` · repère : ${tempo.anchor} BPM` : ''}{tempo.window
                 ? <> · cible « {INTENTION_LABELS[intention]} » : <span style={{ color: C.accent }}>{tempo.window.min} à {tempo.window.max} BPM</span></>
                 : ' · pas de contrainte de tempo'}</div>
             : <div>Tempo du point de départ inconnu : l’intention reste qualitative pour ce morceau.</div>)}
@@ -510,6 +552,7 @@ export default function Regie() {
         <div style={{ ...row, justifyContent: 'space-between' }}>
           <span>Disquaire · v{VERSION} · tempos : <a href="https://getsongbpm.com" target="_blank" rel="noreferrer" style={{ color: C.dim }}>GetSongBPM</a></span>
           <span>
+            <a onClick={newEvening} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>nouvelle soirée</a>{' · '}
             <a href="/?classique" style={{ color: C.dim }}>ancienne interface</a>{' · '}
             <a onClick={disconnect} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>déconnecter Spotify</a>
           </span>

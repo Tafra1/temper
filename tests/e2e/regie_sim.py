@@ -104,7 +104,9 @@ def fake_suggest(body):
                 'bpm': base_bpm + step, 'bpmSource': 'mesure', 'onTarget': None if slot == 'surprise' or not window else True}
     out = {slot: [mk(slot, i) for i in (1, 2, 3)] for slot in ('confort', 'decouverte', 'surprise')}
     out['confort'][0] = {'title': f'Titre INVENTE {n}', 'artist': 'Personne', 'why': 'ne doit jamais apparaître', 'bpm': 120}
-    tempo = {'current': base_bpm, 'key': 'Am', 'window': {'min': base_bpm + window[0], 'max': base_bpm + window[1]} if window else None}
+    anchor = body.get('anchorBpm') if body['intention'] == 'STABLE' else None
+    centre = anchor or base_bpm
+    tempo = {'current': base_bpm, 'key': 'Am', 'anchor': anchor, 'window': {'min': centre + window[0], 'max': centre + window[1]} if window else None}
     return {'suggestions': out, 'tempo': tempo, 'model': 'simulateur', 'ms': 1}
 
 def handle(route, request):
@@ -291,6 +293,20 @@ try:
         planned = queue_rows()[0][1]
         page.get_by_role('button', name='Passer').click()
         check(wait_for(lambda: spot.current[0] == planned, 6, 'passer'), '« Passer » enchaîne tout de suite sur le morceau prévu')
+        print('5. « Stable » garde un repère de tempo ; changer d’intention recalcule la suite prévue')
+        wait_for(lambda: ready_for(planned) and any(r[0] == 'auto' for r in queue_rows()), 12, 'auto prêt')
+        before = [r[1] for r in queue_rows() if r[0] == 'auto']
+        page.get_by_role('button', name='Stable', exact=True).click()
+        page.wait_for_timeout(150)
+        check(not any(r[1] in before for r in queue_rows() if r[0] == 'auto'), 'la suite choisie pour « Monter » est écartée dès qu’on passe en « Stable »')
+        check(wait_for(lambda: suggest_calls[-1]['intention'] == 'STABLE' and any(r[0] == 'auto' for r in queue_rows()), 12, 'suite stable'), 'une suite « Stable » la remplace')
+        repere = BPMS[planned]
+        n_before = len(spot.adds)
+        wait_for(lambda: len(spot.adds) == n_before + 1, 18, 'envoi stable')
+        check(wait_for(lambda: suggest_calls[-1]['intention'] == 'STABLE' and suggest_calls[-1].get('anchorBpm') == repere, 10, 'repère'),
+              f'au morceau suivant, le cerveau reçoit le repère de tempo du passage ({repere} BPM)')
+        check(tempo_attr('window') == f'{repere - 5}-{repere + 5}', 'et la cible reste centrée sur ce repère')
+
         page.get_by_role('button', name=re.compile('Pilote automatique')).click()
         page.wait_for_timeout(2500)
         check(not any(r[0] == 'auto' for r in queue_rows()), 'pilote coupé : plus de proposition automatique')

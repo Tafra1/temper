@@ -99,7 +99,7 @@ test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candid
   const ctx = clampContext({ now: '23:30', intention: 'MONTER', current: { title: 'Billie Jean', artist: 'Michael Jackson' } });
   const out = await suggest(ctx, { ANTHROPIC_API_KEY: 'k', GETSONGBPM_KEY: 'g' });
   assert.equal(out.ok, true);
-  assert.deepEqual(out.tempo, { current: 116, key: 'Am', source: 'GetSongBPM', window: { min: 119, max: 126 } });
+  assert.deepEqual(out.tempo, { current: 116, key: 'Am', source: 'GetSongBPM', window: { min: 119, max: 126 }, anchor: null });
   assert.match(prompt, /Tempo mesuré du point de départ : 116 BPM/);
   assert.match(prompt, /un peu plus rapides/);
   assert.doesNotMatch(prompt, /119|126/);               // la fourchette exacte n'est pas dictée au cerveau

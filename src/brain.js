@@ -3,9 +3,43 @@
 
 import { SLOTS, trackKey } from '../lib/suggestCore.js';
 
-// ── Mémoire de la soirée (remise à zéro au rechargement de la page) ─────────
+// ── Mémoire de la soirée ────────────────────────────────────────────────────
+// Elle est gardée sur l'appareil pour survivre à un rechargement de la page, et expire d'elle-même
+// après douze heures sans musique : la soirée suivante repart de zéro.
 const played = [];             // [{ title, artist, key, at }]
 const proposed = new Map();    // key → { title, artist }
+const MEMORY_KEY = 'dq_memory_v1';
+export const EVENING_MS = 12 * 60 * 60 * 1000;
+const store = () => (typeof localStorage === 'undefined' ? null : localStorage);
+
+/** Ce qu'il faut garder d'une mémoire relue : rien si elle est trop ancienne ou illisible. */
+export function reviveMemory(raw, now = Date.now()) {
+  const empty = { played: [], proposed: [] };
+  if (!raw || typeof raw !== 'object' || !Number.isFinite(raw.at) || now - raw.at > EVENING_MS) return empty;
+  const ok = t => t && typeof t.title === 'string' && typeof t.artist === 'string' && t.title && t.artist;
+  return {
+    played: (Array.isArray(raw.played) ? raw.played : []).filter(ok)
+      .map(t => ({ title: t.title, artist: t.artist, key: trackKey(t.title, t.artist), at: Number.isFinite(t.at) ? t.at : raw.at })),
+    proposed: (Array.isArray(raw.proposed) ? raw.proposed : []).filter(ok).map(t => ({ title: t.title, artist: t.artist })),
+  };
+}
+function saveMemory() {
+  try {
+    store()?.setItem(MEMORY_KEY, JSON.stringify({
+      at: Date.now(),
+      played: played.slice(-250).map(({ title, artist, at }) => ({ title, artist, at })),
+      proposed: [...proposed.values()].slice(-80),
+    }));
+  } catch { /* stockage plein ou indisponible : la mémoire reste dans la page */ }
+}
+function loadMemory() {
+  let raw = null;
+  try { raw = JSON.parse(store()?.getItem(MEMORY_KEY) ?? 'null'); } catch { raw = null; }
+  const m = reviveMemory(raw);
+  played.push(...m.played);
+  for (const t of m.proposed) proposed.set(`b:${trackKey(t.title, t.artist)}`, t);
+}
+loadMemory();
 
 /** À appeler chaque fois que Spotify signale un nouveau morceau en lecture. */
 export function recordPlayed(title, artist) {
@@ -13,6 +47,7 @@ export function recordPlayed(title, artist) {
   const key = trackKey(title, artist);
   if (played.length && played[played.length - 1].key === key) return;
   played.push({ title, artist, key, at: Date.now() });
+  saveMemory();
 }
 
 export function getPlayed() {
@@ -22,6 +57,7 @@ export function getPlayed() {
 export function resetMemory() {
   played.length = 0;
   proposed.clear();
+  try { store()?.removeItem(MEMORY_KEY); } catch { /* rien à effacer */ }
 }
 
 function hhmm(d = new Date()) {
@@ -34,7 +70,7 @@ function hhmm(d = new Date()) {
  * @param upcoming  ce qui est déjà prévu avant ce point de départ (liste d'attente), dans l'ordre
  * @param note      consigne de la régie (suivre un choix, revenir vers le plan de la soirée)
  */
-export function buildRequest({ current, intention, excludedArtists = [], upcoming = [], note = null, now = hhmm() }) {
+export function buildRequest({ current, intention, excludedArtists = [], upcoming = [], note = null, anchorBpm = null, now = hhmm() }) {
   const currentKey = current ? trackKey(current.title, current.artist) : null;
   const path = [...getPlayed(), ...upcoming.map(({ title, artist }) => ({ title, artist }))];
   const before = path.filter(t => trackKey(t.title, t.artist) !== currentKey);
@@ -47,6 +83,7 @@ export function buildRequest({ current, intention, excludedArtists = [], upcomin
     avoid: [...proposed.values()].slice(-80),
     excludedArtists: [...excludedArtists],
     note,
+    anchorBpm,
   };
 }
 
@@ -69,12 +106,12 @@ function toTrack(candidate, slot) {
  * @returns {{confort: object[], decouverte: object[], surprise: object[]}}
  * @throws en cas d'échec : l'appelant bascule alors sur le catalogue de secours.
  */
-export async function fetchSuggestions({ token, current, intention, excludedArtists, upcoming, note, signal }) {
+export async function fetchSuggestions({ token, current, intention, excludedArtists, upcoming, note, anchorBpm, signal }) {
   const res = await fetch('/api/suggest', {
     method: 'POST',
     signal,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(buildRequest({ current, intention, excludedArtists, upcoming, note })),
+    body: JSON.stringify(buildRequest({ current, intention, excludedArtists, upcoming, note, anchorBpm })),
   });
   if (!res.ok) {
     let code = `http_${res.status}`;
@@ -87,6 +124,7 @@ export async function fetchSuggestions({ token, current, intention, excludedArti
     out[slot] = (data?.suggestions?.[slot] ?? []).map(c => toTrack(c, slot));
     for (const t of out[slot]) proposed.set(t.id, { title: t.title, artist: t.artist });
   }
+  saveMemory();
   out.tempo = data?.tempo ?? null;      // { current, key, window } : tempo mesuré du point de départ et fourchette visée
   return out;
 }
