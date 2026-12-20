@@ -13,7 +13,8 @@ import { clampContext } from '../lib/suggestCore.js';
 import { DEFAULT_MODEL } from '../lib/claudeClient.js';
 import { suggest } from '../lib/pipeline.js';
 import { getsongBpm, deezerBpm } from '../lib/bpmLookup.js';
-import { findArtist, relatedArtists, artistGenres } from '../lib/deezerMap.js';
+import { findArtist, relatedArtists, artistGenres, trackFacts } from '../lib/deezerMap.js';
+import { mbArtist, mbFirstYear, wikidataFacts, pause } from '../lib/artistFacts.js';
 
 export const config = { maxDuration: 30 };
 
@@ -64,6 +65,39 @@ export default async function handler(req, res) {
     }
     const body = { ok: true, source: 'Deezer', artistes: rows };
     cache.set('voisins', { at: Date.now(), body });
+    return res.status(200).json(body);
+  }
+
+  // GET /api/health?fiches=1 : ce que MusicBrainz et Wikidata savent d'une liste fixe d'artistes.
+  if (req.query?.fiches) {
+    const hit = cache.get('fiches');
+    if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
+    const mb = [];
+    for (const name of ARTISTS) { mb.push(await mbArtist(name)); await pause(1050); }   // MusicBrainz : un appel par seconde
+    const wd = await wikidataFacts(mb.filter(Boolean).map(a => a.mbid));
+    const rows = ARTISTS.map((name, i) => {
+      const a = mb[i];
+      if (!a) return { artiste: name, musicbrainz: a === undefined ? 'panne' : false };
+      const w = wd === undefined ? 'panne' : wd[a.mbid] ?? null;
+      return { artiste: name, type: a.type, pays: a.country, lieu: a.area, debut: a.begin, etiquettes: a.tags, wikidata: w };
+    });
+    const body = { ok: true, sources: ['MusicBrainz', 'Wikidata'], artistes: rows };
+    cache.set('fiches', { at: Date.now(), body });
+    return res.status(200).json(body);
+  }
+
+  // GET /api/health?titres=1 : ce que Deezer et MusicBrainz savent d'une liste fixe de titres.
+  if (req.query?.titres) {
+    const hit = cache.get('titres');
+    if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
+    const rows = [];
+    for (const [title, artist] of PROBE) {
+      const [d, year] = await Promise.all([trackFacts(title, artist), mbFirstYear(title, artist)]);
+      rows.push({ titre: title, artiste: artist, deezer: d === undefined ? 'panne' : d, premiereParution: year === undefined ? 'panne' : year });
+      await pause(1050);
+    }
+    const body = { ok: true, sources: ['Deezer', 'MusicBrainz'], titres: rows };
+    cache.set('titres', { at: Date.now(), body });
     return res.status(200).json(body);
   }
 
