@@ -12,7 +12,7 @@
 import { clampContext } from '../lib/suggestCore.js';
 import { DEFAULT_MODEL } from '../lib/claudeClient.js';
 import { suggest } from '../lib/pipeline.js';
-import { getsongBpm, deezerBpm } from '../lib/bpmLookup.js';
+import { getsongBpm, deezerBpm, lookupBpm } from '../lib/bpmLookup.js';
 import { findArtist, relatedArtists, artistGenres, trackFacts } from '../lib/deezerMap.js';
 import { mbArtist, mbFirstYear, wikidataFacts, pause } from '../lib/artistFacts.js';
 import { clampBatch, runBatch } from '../lib/carteBatch.js';
@@ -39,6 +39,12 @@ const PROBE = [
   ['Aïcha', 'Khaled'], ['Didi', 'Khaled'], ['Ya Rayah', 'Rachid Taha'], ['Alf Leila Wa Leila', 'Umm Kulthum'],
   ['Chan Chan', 'Buena Vista Social Club'], ['La Vida Es Un Carnaval', 'Celia Cruz'], ['Danza Kuduro', 'Don Omar'],
   ['Désenchantée', 'Mylène Farmer'], ["L'aventurier", 'Indochine'], ['Hips Don\'t Lie', 'Shakira'], ['Time (You and I)', 'Khruangbin'],
+];
+
+// Titres dont on veut connaître l'origine exacte du tempo (?origine=1).
+const ORIGINE = [
+  ['Ténéré Tàqqàl', 'Tinariwen'], ['Sastanàqqàm', 'Tinariwen'], ['Toumast Tincha', 'Tinariwen'],
+  ['Yègellé Tezeta', 'Mulatu Astatke'], ['Yekermo Sew', 'Mulatu Astatke'], ['Tezeta', 'Mulatu Astatke'],
 ];
 
 // Artistes de sondage pour la carte des voisinages (?voisins=1) : des univers volontairement éloignés.
@@ -122,6 +128,27 @@ export default async function handler(req, res) {
   }
 
   // GET /api/health?tempo=1 : compare les deux sources de tempo sur une liste fixe de titres.
+  // GET /api/health?origine=1 : pour quelques titres fixes, ce que chaque source répond exactement
+  // (valeur brute, enregistrement retenu) et le tempo que Disquaire en tire.
+  if (req.query?.origine) {
+    const hit = cache.get('origine');
+    if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
+    const rows = await Promise.all(ORIGINE.map(async ([title, artist]) => {
+      const [g, d, kept] = await Promise.all([
+        getsongBpm(title, artist, process.env.GETSONGBPM_KEY, { detail: true }), trackFacts(title, artist), lookupBpm(title, artist, process.env.GETSONGBPM_KEY),
+      ]);
+      return {
+        titre: `${title} — ${artist}`,
+        getsongbpm: g === undefined ? 'panne' : g && { brut: g.bpm, mesure: g.timeSig, tonalite: g.key, enregistrement: g.matched },
+        deezer: d === undefined ? 'panne' : d && { brut: d.bpm, enregistrement: d.matched },
+        retenu: kept && { bpm: kept.bpm, source: kept.source, brut: kept.raw },
+      };
+    }));
+    const body = { ok: true, titres: rows };
+    cache.set('origine', { at: Date.now(), body });
+    return res.status(200).json(body);
+  }
+
   if (req.query?.tempo) {
     const hit = cache.get('tempo');
     if (hit && Date.now() - hit.at < TTL_MS) return res.status(200).json({ ...hit.body, cached: true });
