@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { targetWindow, inWindow, distance, parseTempo, rankByTempo, feltTempo } from '../lib/tempo.js';
+import { isTernary, targetWindow, inWindow, distance, parseTempo, rankByTempo, feltTempo } from '../lib/tempo.js';
 import { cleanTitle, firstArtist, pickResult, lookupBpm } from '../lib/bpmLookup.js';
 import { suggest } from '../lib/pipeline.js';
 import { clampContext, buildUserPrompt, sanitizeSuggestions } from '../lib/suggestCore.js';
@@ -99,7 +99,7 @@ test('chaîne complète : tempo mesuré, fourchette transmise au cerveau, candid
   const ctx = clampContext({ now: '23:30', intention: 'MONTER', current: { title: 'Billie Jean', artist: 'Michael Jackson' } });
   const out = await suggest(ctx, { ANTHROPIC_API_KEY: 'k', GETSONGBPM_KEY: 'g' });
   assert.equal(out.ok, true);
-  assert.deepEqual(out.tempo, { current: 116, key: 'Am', source: 'GetSongBPM', window: { min: 119, max: 126 }, anchor: null });
+  assert.deepEqual(out.tempo, { current: 116, key: 'Am', source: 'GetSongBPM', window: { min: 119, max: 126 }, anchor: null, meter: null, raw: 116 });
   assert.match(prompt, /Tempo mesuré du point de départ : 116 BPM/);
   assert.match(prompt, /un peu plus rapides/);
   assert.doesNotMatch(prompt, /119|126/);               // la fourchette exacte n'est pas dictée au cerveau
@@ -141,7 +141,7 @@ test('deuxième source : Deezer prend le relais quand GetSongBPM ne connaît pas
     if (u.endsWith('/track/42')) return { ok: true, json: async () => ({ id: 42, bpm: 170.2 }) };
     throw new Error('appel inattendu ' + u);
   };
-  assert.deepEqual(await lookupBpm('Aïcha (Version mixte)', 'Khaled', 'cle'), { bpm: 85, key: null, source: 'Deezer', raw: 170 });
+  assert.deepEqual(await lookupBpm('Aïcha (Version mixte)', 'Khaled', 'cle'), { bpm: 85, key: null, source: 'Deezer', raw: 170, meter: null });
 });
 
 test('artiste exclu reconnu malgré une variante de nom', () => {
@@ -175,9 +175,42 @@ test('tempo suspect : Deezer corrige GetSongBPM, sinon on ramène au tempo resse
     if (u.includes('api.deezer.com/track/')) return { ok: true, json: async () => ({ bpm: Number(u.split('/').pop()) }) };
     throw new Error('appel inattendu ' + u);
   };
-  assert.deepEqual(await lookupBpm('Danza Kuduro', 'Don Omar', 'k'), { bpm: 130, key: 'Am', source: 'Deezer', raw: 130 });
-  assert.deepEqual(await lookupBpm('Chan Chan', 'Buena Vista Social Club', 'k'), { bpm: 83, key: 'Am', source: 'GetSongBPM', raw: 166 });
+  assert.deepEqual(await lookupBpm('Danza Kuduro', 'Don Omar', 'k'), { bpm: 130, key: 'Am', source: 'Deezer', raw: 130, meter: null });
+  assert.deepEqual(await lookupBpm('Chan Chan', 'Buena Vista Social Club', 'k'), { bpm: 83, key: 'Am', source: 'GetSongBPM', raw: 166, meter: null });
   assert.equal(deezerCalls, 3);                           // Chan Chan : recherche stricte, puis recherche libre, toutes deux vides
-  assert.deepEqual(await lookupBpm('La Vida Es Un Carnaval', 'Celia Cruz', 'k'), { bpm: 103, key: 'Am', source: 'GetSongBPM', raw: 103 });
+  assert.deepEqual(await lookupBpm('La Vida Es Un Carnaval', 'Celia Cruz', 'k'), { bpm: 103, key: 'Am', source: 'GetSongBPM', raw: 103, meter: null });
   assert.equal(deezerCalls, 3, 'tempo plausible : Deezer n’est pas sollicité');
+});
+
+test('rythme ternaire : le tempo compté sur la petite pulsation est ramené au balancement ressenti', async () => {
+  assert.equal(isTernary('3/4'), true);
+  assert.equal(isTernary('12/8'), true);
+  assert.equal(isTernary('4/4'), false);
+  assert.equal(isTernary(null), false);
+  assert.equal(feltTempo(134, '3/4'), 89);            // Ténéré Tàqqàl : 134 chez GetSongBPM, en 3/4
+  assert.equal(feltTempo(134, '4/4'), 134);
+  assert.equal(feltTempo(134), 134);
+  assert.equal(feltTempo(72, '6/8'), 72);             // déjà compté sur le balancement : inchangé
+  assert.equal(feltTempo(252, '12/8'), 84);           // deux tiers, puis moitié
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.getsong.co')) return { ok: true, json: async () => ({ search: [{ title: 'Ténéré Tàqqàl', artist: { name: 'Tinariwen' }, tempo: '134', time_sig: '3/4', key_of: 'D' }] }) };
+    throw new Error('appel inattendu ' + u);
+  };
+  assert.deepEqual(await lookupBpm('Ténéré Tàqqàl', 'Tinariwen', 'k'), { bpm: 89, key: 'D', source: 'GetSongBPM', raw: 134, meter: '3/4' });
+});
+
+test('classement : à tempo égal, un candidat d’un autre rythme passe après et sort de la cible', () => {
+  const w = { min: 84, max: 94 };
+  const ranked = rankByTempo([
+    { title: 'Binaire', bpm: 90, measuredBpm: 89, measuredMeter: '4/4' },
+    { title: 'Ternaire', bpm: 90, measuredBpm: 92, measuredMeter: '6/8' },
+    { title: 'Inconnu', bpm: 90, measuredBpm: 90, measuredMeter: null },
+  ], w, { baseMeter: '3/4' });
+  assert.deepEqual(ranked.map(c => c.title), ['Ternaire', 'Inconnu', 'Binaire']);
+  assert.deepEqual(ranked.map(c => c.onTarget), [true, true, false]);
+  assert.equal(ranked[2].meterClash, true);
+  // sans rythme connu au départ, rien ne change
+  assert.deepEqual(rankByTempo([{ title: 'Binaire', bpm: 90, measuredBpm: 89, measuredMeter: '4/4' }], w).map(c => c.onTarget), [true]);
 });

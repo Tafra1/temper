@@ -19,12 +19,13 @@ import {
 } from '../lib/queueCore.js';
 import { buildNote, phaseAt } from '../lib/arc.js';
 import { pickAuto } from '../lib/autopilot.js';
+import { isTernary } from '../lib/tempo.js';
 import { logEvent, journalLines, clearJournal } from './journal.js';
 import { C, SKINS, savedSkin, applySkin } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 import Carnet from './Carnet.jsx';
 
-const VERSION = '0.12';
+const VERSION = '0.13';
 // On transmet le suivant à Spotify dans les 30 dernières secondes du morceau en cours.
 // (Réglable par le stockage local, pour les essais simulés avec des morceaux très courts.)
 const SEND_WINDOW_MS = Number(localStorage.getItem('dq_send_window_ms')) || 30000;
@@ -496,7 +497,7 @@ export default function Regie() {
         <div className="dq-tempo" data-tempo={baseBpm ?? ''} data-anchor={tempo?.anchor ?? ''} data-window={tempo?.window ? `${tempo.window.min}-${tempo.window.max}` : ''} style={{ fontSize: 12, color: C.dim, marginBottom: 10, lineHeight: 1.6 }}>
           {trail.some(Boolean) && <div>Tempo de la soirée : {trail.map(b => b ?? '?').join(' → ')} BPM</div>}
           {sugg.status === 'ok' && !sugg.secours && (baseBpm
-            ? <div>Point de départ : {baseBpm} BPM{tempo.key ? ` (${tempo.key})` : ''}{tempo.anchor && tempo.anchor !== baseBpm ? ` · repère : ${tempo.anchor} BPM` : ''}{tempo.window
+            ? <div>Point de départ : {baseBpm} BPM{isTernary(tempo.meter) ? `, rythme ternaire (${tempo.meter}, compté ${tempo.raw} par la base)` : ''}{tempo.key ? ` (${tempo.key})` : ''}{tempo.anchor && tempo.anchor !== baseBpm ? ` · repère : ${tempo.anchor} BPM` : ''}{tempo.window
                 ? <> · cible « {INTENTION_LABELS[intention]} » : <span style={{ color: C.accent }}>{tempo.window.min} à {tempo.window.max} BPM</span></>
                 : ' · pas de contrainte de tempo'}</div>
             : <div>Tempo du point de départ inconnu : l’intention reste qualitative pour ce morceau.</div>)}
@@ -517,7 +518,8 @@ export default function Regie() {
                     <span className="dq-bpm-n">{track.bpmSource === 'estimation' ? '≈ ' : ''}{track.bpm}</span>{' '}
                     <span className="dq-bpm-u">BPM</span>
                     {baseBpm ? <span className="dq-bpm-d">{` (${track.bpm - baseBpm >= 0 ? '+' : ''}${track.bpm - baseBpm})`}</span> : null}
-                    {track.onTarget === false ? <span className="dq-off"> · hors cible</span> : null}
+                    {isTernary(track.meter) ? <span className="dq-meter-tag"> · ternaire</span> : null}
+                    {track.onTarget === false ? <span className="dq-off">{track.meterClash ? ' · autre rythme' : ' · hors cible'}</span> : null}
                   </div>
                 )}
               </div>

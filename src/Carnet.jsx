@@ -8,6 +8,7 @@ import {
 } from './carnet.js';
 import { loadCarte, saveCarte, completeCarte, regionName } from './carte.js';
 import { carnetTracks, progress, ficheOf, ficheLine, popularity } from '../lib/carteCore.js';
+import { isTernary } from '../lib/tempo.js';
 import { C } from './theme.js';
 import { Btn, Cover, TrackLine, Section } from './ui.jsx';
 
@@ -195,7 +196,7 @@ export default function Carnet({ onAdd, playedKeys, say }) {
                     {fiche.tags.length > 0 && <div><dt>Style</dt><dd>{fiche.tags.join(', ')}</dd></div>}
                     {(fiche.country || fiche.area) && <div><dt>Origine</dt><dd>{fiche.country ? regionName(fiche.country) : fiche.area}{fiche.begin ? ` · ${fiche.type === 'Person' ? 'né en' : 'depuis'} ${fiche.begin}` : ''}</dd></div>}
                     {fiche.year && <div><dt>Parution</dt><dd>{fiche.yearIsEdition ? `vers ${fiche.year} (année de l’édition, pas forcément de la chanson)` : fiche.year}</dd></div>}
-                    {fiche.bpm && <div><dt>Tempo</dt><dd>{fiche.bpm} BPM{fiche.key ? ` · tonalité ${fiche.key}` : ''}</dd></div>}
+                    {fiche.bpm && <div><dt>Tempo</dt><dd>{fiche.bpm} BPM{isTernary(fiche.meter) ? ` · rythme ternaire (${fiche.meter})` : ''}{fiche.key ? ` · tonalité ${fiche.key}` : ''}</dd></div>}
                     {pop && <div><dt>Popularité</dt><dd>{pop} sur 10</dd></div>}
                     {fiche.voisins.length > 0 && <div><dt>Voisins</dt><dd>{fiche.voisins.slice(0, 6).join(', ')}</dd></div>}
                   </dl>

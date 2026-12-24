@@ -123,7 +123,7 @@ def handle(route, request):
         carte_calls.append(body)
         return ok({
             'artists': {a: {'id': 1, 'fans': 10, 'voisins': [f'Voisin de {a}', 'Autre voisin']} for a in body.get('artists', [])},
-            'tracks': [{**t, 'facts': {'bpm': 104, 'key': 'Am', 'rank': 650000, 'gain': -10, 'edition': 2005}} for t in body.get('tracks', [])],
+            'tracks': [{**t, 'facts': {'bpm': 104, 'key': 'Am', 'meter': '4/4', 'rank': 650000, 'gain': -10, 'edition': 2005}} for t in body.get('tracks', [])],
             'mbArtists': {},
         })
     if 'musicbrainz.org' in url:

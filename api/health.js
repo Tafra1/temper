@@ -141,7 +141,7 @@ export default async function handler(req, res) {
         titre: `${title} — ${artist}`,
         getsongbpm: g === undefined ? 'panne' : g && { brut: g.bpm, mesure: g.timeSig, tonalite: g.key, enregistrement: g.matched },
         deezer: d === undefined ? 'panne' : d && { brut: d.bpm, enregistrement: d.matched },
-        retenu: kept && { bpm: kept.bpm, source: kept.source, brut: kept.raw },
+        retenu: kept && { bpm: kept.bpm, source: kept.source, brut: kept.raw, mesure: kept.meter },
       };
     }));
     const body = { ok: true, titres: rows };

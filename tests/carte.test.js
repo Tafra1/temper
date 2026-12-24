@@ -30,7 +30,7 @@ test('carnet à plat, plan de travail et avancement', () => {
   carte = setArtist(carte, 'khaled', 'Khaled', { dz: { id: 1, fans: 10, voisins: ['Cheb Mami'] } });
   carte = setArtist(carte, 'khaled', 'Khaled', { mb: { type: 'Person', country: 'DZ', area: 'Algeria', begin: '1960-02-29', tags: ['raï', 'arabic'] } });
   carte = setArtist(carte, 'rachid taha', 'Rachid Taha', { dz: null, mb: null });                 // inconnu : ne sera pas redemandé
-  carte = setTrack(carte, 'aicha|khaled', { facts: { bpm: 85, key: 'Gm', rank: 716040, gain: -12, edition: 2008 }, year: 1996 });
+  carte = setTrack(carte, 'aicha|khaled', { facts: { bpm: 85, key: 'Gm', meter: null, rank: 716040, gain: -12, edition: 2008 }, year: 1996 });
   todo = plan(carte, tracks);
   assert.deepEqual(todo.dzArtists.map(a => a.name), ['Celia Cruz']);
   assert.deepEqual(todo.mbArtists.map(a => a.name), ['Celia Cruz']);
@@ -41,6 +41,9 @@ test('carnet à plat, plan de travail et avancement', () => {
   assert.deepEqual(p.tracks, { total: 4, facts: 1, years: 1 });
   assert.deepEqual(reviveCarte(JSON.parse(JSON.stringify(carte))), carte);
   assert.deepEqual(reviveCarte({ v: 0, artists: [] }), emptyCarte());
+  // une fiche d'avant la prise en compte du rythme est redemandée
+  const old = setTrack(carte, 'didi|khaled', { facts: { bpm: 99, key: null, rank: 1, gain: 0, edition: 1992 } });
+  assert.ok(plan(old, tracks).facts.some(t => t.key === 'didi|khaled'));
 });
 
 test('fiche d’un titre : complète, partielle, vide', () => {
@@ -50,7 +53,7 @@ test('fiche d’un titre : complète, partielle, vide', () => {
   assert.equal(ficheLine(ficheOf(carte, aicha)), '');
 
   carte = setArtist(carte, 'khaled', 'Khaled', { dz: { id: 1, fans: 10, voisins: ['Cheb Mami', 'Faudel'] }, mb: { type: 'Person', country: 'DZ', area: 'Algeria', begin: '1960-02-29', tags: ['raï', 'arabic', 'worldwide', 'north african'] } });
-  carte = setTrack(carte, aicha.key, { facts: { bpm: 85, key: 'Gm', rank: 716040, gain: -12, edition: 2008 } });
+  carte = setTrack(carte, aicha.key, { facts: { bpm: 85, key: 'Gm', meter: null, rank: 716040, gain: -12, edition: 2008 } });
   let f = ficheOf(carte, aicha);
   assert.deepEqual(f.tags, ['raï', 'arabic', 'north african']);                                   // « worldwide » ne dit rien du style
   assert.equal(f.begin, 1960);
@@ -102,7 +105,7 @@ test('lot serveur : plafonds, voisins, tempo, et une panne ne casse rien', async
   };
   const out = await runBatch(clampBatch({ artists: ['Khaled', 'Inconnu', 'Panne'], tracks: [{ title: 'Aïcha du test', artist: 'Khaled' }] }), { GETSONGBPM_KEY: 'k' });
   assert.deepEqual(out.artists, { Khaled: { id: 7, fans: 100, voisins: ['Cheb Mami', 'Faudel'] }, Inconnu: null, Panne: 'panne' });
-  assert.deepEqual(out.tracks[0].facts, { bpm: 85, key: null, rank: 716040, gain: -12.2, edition: 2008 });   // 170 compté double → 85 ressenti
+  assert.deepEqual(out.tracks[0].facts, { bpm: 85, key: null, meter: null, rank: 716040, gain: -12.2, edition: 2008 });   // 170 compté double → 85 ressenti
 });
 
 test('Deezer : la recherche libre rattrape un titre que la recherche stricte manque', async () => {
